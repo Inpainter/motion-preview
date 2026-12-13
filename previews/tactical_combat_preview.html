@@ -52,6 +52,7 @@
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
     function clamp01(x) { return clamp(x, 0, 1); }
     function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function easeInCubic(x) { return x * x * x; }
     function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
     function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
     function project(x, y, z) { return cam.project(x, y, z); }
@@ -154,7 +155,6 @@
             }
             if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash*0.84).toFixed(2)})`, null);
           } else if (fd.name === 'back') {
-            // Carved dark-slate & brass card back so 360-degree mid-air flips read unmistakably
             drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.3);
             drawPoly([ppt(-hw*0.8,-hh*0.82,-ht-0.008), ppt(hw*0.8,-hh*0.82,-ht-0.008), ppt(hw*0.8,hh*0.82,-ht-0.008), ppt(-hw*0.8,hh*0.82,-ht-0.008)], '#26303a', '#6e5224', 1);
             drawPoly([ppt(0,-hh*0.42,-ht-0.016), ppt(hw*0.38,0,-ht-0.016), ppt(0,hh*0.42,-ht-0.016), ppt(-hw*0.38,0,-ht-0.016)], '#b88e3d', '#f4dc92', 1.1);
@@ -210,107 +210,148 @@
 
     function renderPierce(t) {
       const g = host.gravity;
-      const HIT_T = 0.56;
-      // Invoke the shared upward launch physics module for Target 1 (front-row)
-      const launch = PasswatchStage.evalUpwardLaunch(t - HIT_T, {
+      // Two-stage physical pierce timeline:
+      // 0.00..0.22 Lift -> 0.22..0.34 Windup -> 0.34..0.46 Lunge 1 -> 0.46..0.53 Hit1 Stop (launches Target 1!)
+      // -> 0.53..0.67 Follow-through Lunge 2 through vacated front tile -> 0.67..0.74 Hit2 Stop (physically strikes Target 2!)
+      // -> 0.74..1.10 Return to home while Target 1 completes airborne 360° flip & lands
+      const HIT1_T = 0.48;
+      const HIT2_T = 0.67;
+      const HIT2_END = 0.74;
+
+      const launch = PasswatchStage.evalUpwardLaunch(t - HIT1_T, {
         mode: 'pierce_flip',
         g,
         baseX: 0,
         baseY: 0,
         baseZ: 0.14,
-        peakZ: 1.80,
-        knockY: 0.24,
+        peakZ: 1.85,
+        knockY: 0.12,
         flipSign: -1
       });
-      const TOTAL = HIT_T + launch.T_ACTIVE + 0.72;
+      const TOTAL = Math.max(HIT1_T + launch.T_ACTIVE + 0.65, HIT2_END + 1.15);
 
-      let az = 0.14, ay = -1.38, apitch = 0;
+      let az = 0.14, ay = -1.38, apitch = 0, aFlash = 0;
       let d1Flash = launch.flash, d1Hp = '6';
-      let d2y = 1.38, d2Flash = 0, d2Hp = '4';
-      let beamP = -1, hit1P = -1, hit2P = -1, pop1P = -1, pop2P = -1, shake = launch.shake;
+      let d2y = 1.38, d2z = 0.14, d2Pitch = 0, d2Flash = 0, d2Hp = '4';
+      let hit1P = -1, hit2P = -1, pop1P = -1, pop2P = -1, shake = launch.shake;
+      let spearShow = false, spearEndY = 0;
 
-      if (t < 0.24) {
-        const u = easeOutCubic(t / 0.24);
-        az = 0.14 + 0.72 * u; apitch = -0.20 * u;
+      if (t < 0.22) {
+        const u = easeOutCubic(t / 0.22);
+        az = 0.14 + 0.70 * u; apitch = -0.20 * u;
         phaseTag.textContent = '长枪抬升瞄准';
-      } else if (t < 0.36) {
-        const u = (t - 0.24) / 0.12;
-        az = 0.86; ay = -1.38 - 0.16 * u; apitch = -0.26;
+      } else if (t < 0.34) {
+        const u = (t - 0.22) / 0.12;
+        az = 0.84; ay = -1.38 - 0.18 * u; apitch = -0.26;
         phaseTag.textContent = '短蓄力聚矛';
-      } else if (t < 0.48) {
-        const u = easeInOutQuad((t - 0.36) / 0.12);
-        ay = -1.54 + 0.66 * u; az = 0.86 - 0.40 * u; apitch = -0.26 + 0.42 * u;
-        beamP = u * 0.45;
-        phaseTag.textContent = '猩红主矛突刺';
-      } else if (t < HIT_T) {
-        ay = -0.88; az = 0.46; apitch = 0.16; beamP = 0.55;
-        d1Flash = 1.0; d1Hp = '2'; hit1P = (t - 0.48) / 0.30; shake = Math.max(shake, 3.8);
-        phaseTag.textContent = '前排定帧 (-4) · 挑飞掀起';
-      } else {
-        const rt = t - HIT_T, retU = clamp01(rt / 0.30);
-        ay = -0.88 * (1 - easeOutCubic(retU)) + (-1.38) * easeOutCubic(retU);
-        az = 0.46 * (1 - easeOutCubic(retU)) + 0.14 * easeOutCubic(retU);
-        apitch = 0.16 * (1 - easeOutCubic(retU));
-        beamP = clamp01(0.55 + rt / 0.24);
+      } else if (t < 0.46) {
+        const u = easeInCubic((t - 0.34) / 0.12);
+        ay = -1.56 + 0.64 * u; // reaches ay = -0.92 (front edge -0.37 contacts Target 1 front edge -0.55)
+        az = 0.84 - 0.38 * u;
+        apitch = -0.26 + 0.44 * u; // upward flick angle to launch Target 1
+        spearShow = true; spearEndY = ay + 0.52 + 0.35 * u;
+        phaseTag.textContent = '第一段猛刺前排';
+      } else if (t < 0.53) {
+        // Hit 1 hit-stop & upward flick launch!
+        ay = -0.92; az = 0.46; apitch = 0.18;
+        d1Flash = 1.0; d1Hp = '2'; aFlash = 0.35;
+        hit1P = (t - 0.46) / 0.30;
+        shake = Math.max(shake, 3.6);
+        spearShow = true; spearEndY = -0.15;
+        phaseTag.textContent = '前排定帧 (-4) · 挑飞腾空';
+      } else if (t < HIT2_T) {
+        // Target 1 is now airborne overhead; attacker physically charges through vacated tile into Target 2!
+        const u = easeInOutQuad((t - 0.53) / (HIT2_T - 0.53));
+        ay = -0.92 + (0.44 - (-0.92)) * u; // reaches ay = +0.44 (front edge +0.99 hits Target 2 front edge +0.83!)
+        az = 0.46 - 0.12 * u;
+        apitch = 0.18 * (1 - u) - 0.24 * u; // levels into forward thrust at Target 2
         d1Hp = '2';
-        hit1P = clamp01((t - 0.48) / 0.34);
-        pop1P = clamp01(rt / 0.72);
+        hit1P = clamp01((t - 0.46) / 0.34);
+        pop1P = clamp01((t - HIT1_T) / 0.72);
+        spearShow = true; spearEndY = ay + 0.55;
+        phaseTag.textContent = '前排腾空 · 长驱直入后排!';
+      } else if (t < HIT2_END) {
+        // Hit 2 physical collision hit-stop on back-row target!
+        ay = 0.44; az = 0.34; apitch = -0.24;
+        d1Hp = '2'; d2Hp = '2';
+        d2Flash = 1.0; aFlash = 0.45;
+        hit1P = clamp01((t - 0.46) / 0.34);
+        pop1P = clamp01((t - HIT1_T) / 0.72);
+        hit2P = (t - HIT2_T) / 0.36;
+        shake = Math.max(shake, 4.0);
+        spearShow = true; spearEndY = 1.08;
+        phaseTag.textContent = '实体撞击后排 (-2 穿刺)';
+      } else {
+        // Attacker arcs back home while Target 2 recoils and Target 1 completes 360° flip landing
+        const rt = t - HIT2_END;
+        const retU = clamp01(rt / 0.36);
+        const rEase = easeOutCubic(retU);
+        ay = 0.44 * (1 - rEase) + (-1.38) * rEase;
+        az = 0.34 * (1 - rEase) + 0.14 * rEase + Math.sin(retU * Math.PI) * 0.32;
+        apitch = -0.24 * (1 - rEase);
+        aFlash = Math.max(0, 1 - rt * 5) * 0.35;
 
-        if (rt >= 0.05) {
-          const rt2 = rt - 0.05;
-          d2y = 1.38 + Math.sin(clamp01(rt2 / 0.26) * Math.PI) * 0.28;
-          d2Flash = Math.max(0, 1 - rt2 / 0.20); d2Hp = '2';
-          hit2P = clamp01(rt2 / 0.38); pop2P = clamp01(rt2 / 0.78);
-          if (rt2 < 0.12) shake = Math.max(shake, 2.8);
-        }
+        d1Hp = '2'; d2Hp = '2';
+        const rec2 = clamp01(rt / 0.28);
+        const knock2 = Math.sin(rec2 * Math.PI) * Math.exp(-rec2 * 1.6) * 0.34;
+        d2y = 1.38 + knock2;
+        d2z = 0.14 + Math.max(0, knock2 * 0.35);
+        d2Pitch = -knock2 * 0.85;
+        d2Flash = Math.max(0, 1 - rt / 0.20);
 
-        if (launch.phase === 'air') {
-          phaseTag.textContent = `前排击飞翻转 ${launch.T_AIR.toFixed(2)}s · 穿刺后排 (-2)`;
-        } else if (launch.phase === 'bounce') {
-          phaseTag.textContent = '前排落地弹性微弹';
-        } else {
-          phaseTag.textContent = '双格穿刺落定';
-        }
+        hit1P = clamp01((t - 0.46) / 0.34);
+        pop1P = clamp01((t - HIT1_T) / 0.72);
+        hit2P = clamp01((t - HIT2_T) / 0.38);
+        pop2P = clamp01(rt / 0.76);
+        spearShow = rt < 0.08;
+        spearEndY = 1.08;
+
+        if (launch.phase === 'air') phaseTag.textContent = `后排受击回弹 · 前排空中翻转 ${launch.T_AIR.toFixed(2)}s`;
+        else if (launch.phase === 'bounce') phaseTag.textContent = '前排落地弹性微弹';
+        else phaseTag.textContent = '双格实体穿刺落定';
       }
 
       cam.state.shakeX = shake * Math.sin(t * 150); cam.state.shakeY = shake * Math.cos(t * 170);
       const glows = [];
       if (hit1P >= 0 && hit1P < 1) glows.push({ c: 0, r: 0, a: 1 - hit1P, fill: 'rgba(232,58,72,0.24)', stroke: 'rgba(255,126,136,0.92)' });
-      if (hit2P >= 0 && hit2P < 1) glows.push({ c: 0, r: 1, a: 1 - hit2P, fill: 'rgba(246,192,72,0.24)', stroke: 'rgba(255,228,136,0.92)' });
+      if (hit2P >= 0 && hit2P < 1) glows.push({ c: 0, r: 1, a: 1 - hit2P, fill: 'rgba(246,192,72,0.26)', stroke: 'rgba(255,228,136,0.94)' });
       drawBoard(glows);
 
       if (launch.blastP >= 0) queueLaunchBlast(0, 0, launch.blastP);
       if (launch.landP >= 0) queueLandingDust(launch.gx, launch.gy, launch.landP);
 
-      queueCard3D({ gx: 0, gy: d2y, gz: 0.14, art: '#3b4f66', atk: '3', hp: d2Hp, flash: d2Flash, flashCol: '255,228,136' });
+      queueCard3D({ gx: 0, gy: d2y, gz: d2z, pitchX: d2Pitch, art: '#3b4f66', atk: '3', hp: d2Hp, flash: d2Flash, flashCol: '255,228,136' });
       queueCard3D({
         gx: launch.gx, gy: launch.gy, gz: launch.gz,
         pitchX: launch.pitchX, rollY: launch.rollY, yawZ: launch.yawZ,
         art: '#543844', atk: '3', hp: d1Hp, flash: d1Flash, flashCol: '255,134,142'
       });
-      queueCard3D({ gx: 0, gy: ay, gz: az, pitchX: apitch, art: '#612d32', atk: '4', hp: '5' });
+      queueCard3D({ gx: 0, gy: ay, gz: az, pitchX: apitch, art: '#612d32', atk: '4', hp: '5', flash: aFlash });
 
-      if (beamP > 0 && t < 0.90) {
-        const fade = t < 0.64 ? 1 : clamp01(1 - (t - 0.64) / 0.26), reachY = -0.72 + easeOutCubic(clamp01(beamP * 1.15)) * 2.65;
-        const pStart = project(0, -0.74, 0.34), pMid = project(0, Math.min(0.22, reachY), 0.26), pEnd = project(0, reachY, 0.26);
-        pushDraw(Math.min(pStart.vz, pEnd.vz) - 0.2, () => {
-          ctx.save(); ctx.globalAlpha = fade;
-          ctx.strokeStyle = 'rgba(236,56,74,0.82)'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(pStart.x, pStart.y); ctx.lineTo(pMid.x, pMid.y); ctx.stroke();
-          if (reachY > 0.20) { ctx.strokeStyle = 'rgba(248,194,72,0.84)'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(pMid.x, pMid.y); ctx.lineTo(pEnd.x, pEnd.y); ctx.stroke(); }
-          ctx.strokeStyle = '#fff8dc'; ctx.lineWidth = 2.8; ctx.beginPath(); ctx.moveTo(pStart.x, pStart.y); ctx.lineTo(pEnd.x, pEnd.y); ctx.stroke();
-          ctx.restore();
+      // Pierce spear tip projected ahead of attacker's nose
+      if (spearShow) {
+        const noseY = ay + 0.50;
+        const pTail = project(0, Math.max(-1.2, noseY - 0.45), az * 0.72 + 0.08);
+        const pMid  = project(0, noseY, az * 0.65 + 0.06);
+        const pTip  = project(0, Math.max(noseY + 0.12, spearEndY), 0.28);
+        pushDraw(Math.min(pTail.vz, pTip.vz) - 0.3, () => {
+          ctx.strokeStyle = t < HIT2_T ? 'rgba(236,56,74,0.85)' : 'rgba(248,194,72,0.88)';
+          ctx.lineWidth = 8; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(pTail.x, pTail.y); ctx.lineTo(pMid.x, pMid.y); ctx.lineTo(pTip.x, pTip.y); ctx.stroke();
+          ctx.strokeStyle = '#fff8dc'; ctx.lineWidth = 2.6; ctx.stroke();
         });
       }
+
       if (hit1P >= 0 && hit1P < 1) {
         const p = project(0, 0, 0.32);
         pushDraw(p.vz - 1.5, () => { const a = 1 - hit1P, l = 14 + easeOutCubic(hit1P) * 24; ctx.strokeStyle = `rgba(255,86,102,${a.toFixed(2)})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(p.x - l, p.y - l * 0.5); ctx.lineTo(p.x + l, p.y + l * 0.5); ctx.moveTo(p.x + l * 0.8, p.y - l * 0.6); ctx.lineTo(p.x - l * 0.8, p.y + l * 0.6); ctx.stroke(); });
       }
       if (hit2P >= 0 && hit2P < 1) {
-        const rW = 0.35 + easeOutCubic(hit2P) * 0.65, pts = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return project(Math.cos(a) * rW, 1.38 + Math.sin(a) * rW, 0.26); });
-        pushDraw(project(0, 1.38, 0.26).vz - 1, () => drawPoly(pts, `rgba(255,206,92,${((1 - hit2P) * 0.24).toFixed(2)})`, `rgba(255,240,174,${(1 - hit2P).toFixed(2)})`, 2.0));
+        const rW = 0.35 + easeOutCubic(hit2P) * 0.72, pts = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return project(Math.cos(a) * rW, d2y + Math.sin(a) * rW, 0.28); });
+        pushDraw(project(0, d2y, 0.28).vz - 1, () => drawPoly(pts, `rgba(255,206,92,${((1 - hit2P) * 0.28).toFixed(2)})`, `rgba(255,240,174,${(1 - hit2P).toFixed(2)})`, 2.2));
       }
       queuePopup(launch.gx, launch.gy, Math.max(0.55, launch.gz + 0.35), '-4', '#ff6472', pop1P);
-      queuePopup(0, 1.38, 0.50, '-2 穿刺', '#ffd872', pop2P);
+      queuePopup(0, d2y, 0.54, '-2 穿刺', '#ffd872', pop2P);
       flushQueue();
       return TOTAL;
     }
@@ -402,7 +443,7 @@
       document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
       const notes = {
-        pierce: '长枪穿刺双格：主光矛命中前排后调用「下方冲力抛翻」模块将其 360° 掀起翻转落地，暖金光矛贯通后排（-2）',
+        pierce: '长枪穿刺双格：第一段猛刺将前排挑飞 360° 翻转腾空，攻击者实体顺势穿过前排格直接撞击后排目标（-2 穿刺）',
         banner: '军旗光环增幅：石砖托举立起 3D 军旗 → 暖金八角光环扩散 → 战术光丝连结友军并弹出 +1/+1',
         lethal: '主将终局击破：0.14s 重定帧 + 暗角聚焦 → 金红裂纹蔓延 → 10 片慢动作重力崩碎与终局光柱'
       };
