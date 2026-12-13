@@ -145,7 +145,7 @@
     }
 
     function drawGroundBlast(gx, gy, p, isShockwave) {
-      if (p < 0 || p > 1) return;
+      if (p < 0 || p >= 1) return;
       const a = 1 - p, rW = 0.28 + easeOutCubic(p) * (isShockwave ? 1.45 : 1.05);
       const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
       drawPoly(pts, `rgba(255,160,56,${(a*0.30).toFixed(2)})`, `rgba(255,232,165,${a.toFixed(2)})`, 1.9);
@@ -161,7 +161,7 @@
     }
 
     function drawLandDust(gx, gy, p) {
-      if (p < 0 || p > 1) return;
+      if (p < 0 || p >= 1) return;
       const a = 1 - p, rW = 0.35 + easeOutCubic(p) * 0.78;
       const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
       drawPoly(pts, null, `rgba(222,214,194,${(a*0.82).toFixed(2)})`, 1.5);
@@ -171,63 +171,33 @@
       const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
       simTime += dt * host.timeScale;
       const g = host.gravity;
-      const isShock = mode === 'shockwave', isShatter = mode === 'shatter';
-      const peakZ = isShock ? 1.85 : 2.05;
-      // Exact free-fall hang time from world gravity g: T_AIR = sqrt(8 * peakZ / g)
       const T_DELAY = 0.25;
-      const T_AIR = Math.sqrt((8 * peakZ) / g);
-      const bounceH = peakZ * 0.11; // restitution e ≈ 0.33 => e^2 ≈ 0.11
-      const T_BOUNCE = Math.sqrt((8 * bounceH) / g);
-      const T_SHATTER = 0.62;
-      const TOTAL = T_DELAY + T_AIR + (isShatter ? T_SHATTER : T_BOUNCE) + 0.78;
+      const isShock = mode === 'shockwave', isShatter = mode === 'shatter';
+
+      // Call the shared upward launch physics module in stage_runtime.js
+      const st = PasswatchStage.evalUpwardLaunch(simTime - T_DELAY, { mode, g });
+      const TOTAL = T_DELAY + st.T_ACTIVE + 0.78;
       if (host.autoLoop && simTime > TOTAL) simTime = 0;
 
-      let gx = 0, gy = 0, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0, flash = 0;
-      let blastP = -1, landP = -1, shatterT = -1, shake = 0, cardVisible = true, hpText = '5';
-      const t = simTime - T_DELAY;
+      const hpText = st.phase === 'idle' ? '5' : (isShatter ? '0' : '2');
+      if (st.phase === 'idle') phaseTag.textContent = `待触发 (g=${g})`;
+      else if (st.phase === 'air') phaseTag.textContent = `空中翻转 ${st.T_AIR.toFixed(2)}s (g=${g})`;
+      else if (st.phase === 'shatter') phaseTag.textContent = '拼接死亡 · 砸地崩碎!';
+      else if (st.phase === 'bounce') phaseTag.textContent = '落地弹性微弹';
+      else phaseTag.textContent = isShatter ? '已崩碎' : '落定';
 
-      if (t < 0) {
-        phaseTag.textContent = `待触发 (g=${g})`;
-      } else if (t < T_AIR) {
-        const u = t / T_AIR;
-        blastP = clamp01(t / 0.48);
-        if (t < 0.16) shake = (1 - t / 0.16) * 4.5;
-        flash = Math.max(0, 1 - t / 0.22);
-        hpText = isShatter ? '0' : '2';
-        gz = 0.14 + peakZ * 4 * u * (1 - u);
-        if (isShock) { gx = Math.sin(u*Math.PI*0.85)*0.52; gy = Math.sin(u*Math.PI*0.85)*0.48; pitchX = u*Math.PI*2; rollY = Math.sin(u*Math.PI)*0.55; yawZ = Math.sin(u*Math.PI)*0.35; }
-        else if (isShatter) { pitchX = u*Math.PI*1.55; rollY = u*0.48; }
-        else { pitchX = u*Math.PI*2; rollY = Math.sin(u*Math.PI)*0.28; yawZ = Math.sin(u*Math.PI)*0.16; }
-        phaseTag.textContent = `空中翻转 ${T_AIR.toFixed(2)}s (g=${g})`;
-      } else if (isShatter) {
-        shatterT = t - T_AIR;
-        const u = clamp01(shatterT / T_SHATTER);
-        landP = clamp01(shatterT / 0.38);
-        if (u < 0.25) shake = (1 - u/0.25)*4.8;
-        cardVisible = false;
-        phaseTag.textContent = u < 1 ? '拼接死亡 · 砸地崩碎!' : '已崩碎';
-      } else {
-        const u = clamp01((t - T_AIR) / T_BOUNCE);
-        landP = clamp01((t - T_AIR) / 0.36); hpText = '2';
-        if (u < 0.35) shake = (1 - u/0.35)*2.4;
-        gz = 0.14 + bounceH * 4 * u * (1 - u);
-        if (isShock) { gx = Math.sin(0.85*Math.PI)*0.52*(1-easeOutCubic(u)); gy = Math.sin(0.85*Math.PI)*0.48*(1-easeOutCubic(u)); }
-        pitchX = Math.sin(u*Math.PI*2)*0.12*(1-u); rollY = Math.sin(u*Math.PI)*0.08*(1-u);
-        phaseTag.textContent = u < 1 ? '落地弹性微弹' : '落定';
-      }
-
-      cam.state.shakeX = shake * Math.sin(simTime * 130); cam.state.shakeY = shake * Math.cos(simTime * 155);
+      cam.state.shakeX = st.shake * Math.sin(simTime * 130); cam.state.shakeY = st.shake * Math.cos(simTime * 155);
       cam.update(); ctx.clearRect(0, 0, W, H);
       drawBoard();
-      if (blastP >= 0) drawGroundBlast(isShock ? -0.45 : 0, isShock ? -0.45 : 0, blastP, isShock);
-      if (landP >= 0) drawLandDust(gx, gy, landP);
-      if (cardVisible) drawFlippableCard3D({ gx, gy, gz, pitchX, rollY, yawZ, art: '#334d63', atk: '3', hp: hpText, flash });
+      if (st.blastP >= 0) drawGroundBlast(isShock ? -0.45 : 0, isShock ? -0.45 : 0, st.blastP, isShock);
+      if (st.landP >= 0) drawLandDust(st.gx, st.gy, st.landP);
+      if (st.cardVisible) drawFlippableCard3D({ gx: st.gx, gy: st.gy, gz: st.gz, pitchX: st.pitchX, rollY: st.rollY, yawZ: st.yawZ, art: '#334d63', atk: '3', hp: hpText, flash: st.flash });
 
-      if (shatterT >= 0 && shatterT < T_SHATTER) {
-        const u = shatterT / T_SHATTER;
+      if (st.shatterT >= 0 && st.shatterT < st.T_SHATTER) {
+        const u = st.shatterT / st.T_SHATTER;
         ctx.save(); ctx.globalAlpha = clamp01(1 - u);
         for (const sh of shards) {
-          const p = project(sh.vx * shatterT * 0.85, sh.vy * shatterT * 0.85, Math.max(0.04, 0.18 + sh.vz0 * shatterT - 0.5 * g * shatterT * shatterT));
+          const p = project(sh.vx * st.shatterT * 0.85, sh.vy * st.shatterT * 0.85, Math.max(0.04, 0.18 + sh.vz0 * st.shatterT - 0.5 * g * st.shatterT * st.shatterT));
           const pw = sh.w * p.s * 0.55, ph = sh.h * p.s * 0.55;
           pxRect(p.x-pw/2, p.y-ph/2, pw, ph, sh.c);
           ctx.strokeStyle = '#f2da92'; ctx.lineWidth = 1.2; ctx.strokeRect(Math.round(p.x-pw/2), Math.round(p.y-ph/2), Math.max(3, Math.round(pw)), Math.max(3, Math.round(ph)));

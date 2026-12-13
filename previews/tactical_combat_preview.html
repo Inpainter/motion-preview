@@ -109,8 +109,9 @@
       const wpt = (lx, ly, lz) => { const r = rot(lx, ly, lz); return { x: gx+r.x, y: gy+r.y, z: Math.max(0.01, gz+r.z) }; };
       const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
 
-      const shA = clamp01(0.42 - (gz - 0.14) * 0.12);
-      pushDraw(project(gx, gy, 0.01).vz + 10, () => drawPoly([project(gx-hw,gy-hh,0.01), project(gx+hw,gy-hh,0.01), project(gx+hw,gy+hh,0.01), project(gx-hw,gy+hh,0.01)], `rgba(8,12,18,${shA.toFixed(2)})`, null));
+      const shA = clamp01(0.44 - (gz - 0.14) * 0.14);
+      const shS = Math.max(0.55, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      pushDraw(project(gx, gy, 0.01).vz + 10, () => drawPoly([project(gx-hw*shS,gy-hh*shS,0.01), project(gx+hw*shS,gy-hh*shS,0.01), project(gx+hw*shS,gy+hh*shS,0.01), project(gx-hw*shS,gy+hh*shS,0.01)], `rgba(8,12,18,${shA.toFixed(2)})`, null));
 
       const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
       const faceDefs = [
@@ -124,7 +125,10 @@
       for (const fd of faceDefs) {
         const wn = rot(fd.n[0], fd.n[1], fd.n[2]), ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
         const mc = { x: (ws[0].x+ws[1].x+ws[2].x+ws[3].x)*0.25, y: (ws[0].y+ws[1].y+ws[2].y+ws[3].y)*0.25, z: (ws[0].z+ws[1].z+ws[2].z+ws[3].z)*0.25 };
-        if (wn.x*(cam.state.pos.x-mc.x) + wn.y*(cam.state.pos.y-mc.y) + wn.z*(cam.state.pos.z-mc.z) <= 0) continue;
+        const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
+        const dot = wn.x*toCam.x + wn.y*toCam.y + wn.z*toCam.z;
+        if (dot <= 0) continue;
+        const facing = dot / (Math.hypot(toCam.x, toCam.y, toCam.z) || 1);
         const pts = ws.map(w => project(w.x, w.y, w.z)), depth = (pts[0].vz+pts[1].vz+pts[2].vz+pts[3].vz)*0.25;
         const ndl = clamp(0.62 + 0.45 * (wn.x*lightDir.x + wn.y*lightDir.y + wn.z*lightDir.z), 0.48, 1.15);
         pushDraw(depth, () => {
@@ -132,7 +136,7 @@
             drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.5);
             drawPoly([ppt(-hw*0.8,-hh*0.82,ht+0.008), ppt(hw*0.8,-hh*0.82,ht+0.008), ppt(hw*0.8,hh*0.82,ht+0.008), ppt(-hw*0.8,hh*0.82,ht+0.008)], art, '#5c431d', 1);
             if (crown) drawPoly([ppt(-0.24,hh*0.56,ht+0.02), ppt(-0.18,hh*0.90,ht+0.02), ppt(-0.07,hh*0.70,ht+0.02), ppt(0,hh*0.96,ht+0.02), ppt(0.07,hh*0.70,ht+0.02), ppt(0.18,hh*0.90,ht+0.02), ppt(0.24,hh*0.56,ht+0.02)], '#f7cf62', '#fff7d4', 1.2);
-            if (atk !== '') {
+            if (atk !== '' && facing > 0.24) {
               const bl = ppt(-hw*0.67,-hh*0.67,ht+0.02), br = ppt(hw*0.67,-hh*0.67,ht+0.02);
               pxRect(bl.x-7, bl.y-7, 14, 14, atkCol); pxRect(br.x-7, br.y-7, 14, 14, hpCol);
               ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -149,8 +153,13 @@
               }
             }
             if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash*0.84).toFixed(2)})`, null);
-          } else if (fd.name === 'back') drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.2);
-          else drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
+          } else if (fd.name === 'back') {
+            // Carved dark-slate & brass card back so 360-degree mid-air flips read unmistakably
+            drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.3);
+            drawPoly([ppt(-hw*0.8,-hh*0.82,-ht-0.008), ppt(hw*0.8,-hh*0.82,-ht-0.008), ppt(hw*0.8,hh*0.82,-ht-0.008), ppt(-hw*0.8,hh*0.82,-ht-0.008)], '#26303a', '#6e5224', 1);
+            drawPoly([ppt(0,-hh*0.42,-ht-0.016), ppt(hw*0.38,0,-ht-0.016), ppt(0,hh*0.42,-ht-0.016), ppt(-hw*0.38,0,-ht-0.016)], '#b88e3d', '#f4dc92', 1.1);
+            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash*0.84).toFixed(2)})`, null);
+          } else drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
         });
       }
     }
@@ -167,24 +176,101 @@
 
     const genShards = Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * Math.PI * 2 + (i % 3) * 0.14; return { vx: Math.cos(a)*(1.2+(i%4)*0.42), vy: Math.sin(a)*(1.2+(i%4)*0.42), vz0: 5.4+(i%4)*1.15, w: 0.24+(i%3)*0.08, h: 0.26+((i+1)%3)*0.07, c: i%2===0?'#d8a642':'#69242c' }; });
     const embers = Array.from({ length: 26 }, (_, i) => ({ a: (i/26)*Math.PI*2+(i%5)*0.19, r0: 0.12+(i%5)*0.14, spd: 0.35+(i%4)*0.18, vz: 0.8+(i%5)*0.28, sz: (i%3===0)?4:3 }));
+    const launchDust = Array.from({ length: 18 }, (_, i) => ({ a: (i/18)*Math.PI*2+(i%3)*0.12, spd: 0.65+(i%5)*0.22, vz: 0.45+(i%4)*0.30, sz: (i%3===0)?4:3 }));
+
+    function queueLaunchBlast(gx, gy, p) {
+      if (p < 0 || p >= 1) return;
+      const a = 1 - p, rW = 0.28 + easeOutCubic(p) * 1.05;
+      const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
+      pushDraw(project(gx, gy, 0.03).vz + 4, () => {
+        drawPoly(pts, `rgba(255,112,72,${(a*0.28).toFixed(2)})`, `rgba(255,222,148,${a.toFixed(2)})`, 2.0);
+        if (p < 0.45) {
+          const up = 1 - p / 0.45, p0 = project(gx, gy, 0.03), p1 = project(gx, gy, 0.03 + 1.15 * up);
+          ctx.strokeStyle = `rgba(255,168,96,${(up*0.56).toFixed(2)})`; ctx.lineWidth = 20 * up; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(255,248,225,${(up*0.86).toFixed(2)})`; ctx.lineWidth = 6 * up; ctx.stroke();
+        }
+      });
+      for (const d of launchDust) {
+        const p3 = project(gx + Math.cos(d.a)*p*1.12*d.spd, gy + Math.sin(d.a)*p*1.12*d.spd, 0.06 + p*1.45*d.vz - p*p*0.85);
+        pushDraw(p3.vz - 0.3, () => pxRect(p3.x, p3.y, d.sz, d.sz, `rgba(255,${Math.round(195 - p*125)},85,${a.toFixed(2)})`));
+      }
+    }
+
+    function queueLandingDust(gx, gy, p) {
+      if (p < 0 || p >= 1) return;
+      const a = 1 - p, rW = 0.35 + easeOutCubic(p) * 0.80;
+      const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
+      pushDraw(project(gx, gy, 0.03).vz + 4, () => drawPoly(pts, null, `rgba(222,214,194,${(a*0.84).toFixed(2)})`, 1.7));
+      for (let i = 0; i < 10; i++) {
+        const d = launchDust[i];
+        const p3 = project(gx + Math.cos(d.a)*(0.25 + p*0.85)*d.spd, gy + Math.sin(d.a)*(0.25 + p*0.85)*d.spd, 0.05 + p*0.42*d.vz - p*p*0.35);
+        pushDraw(p3.vz - 0.2, () => pxRect(p3.x, p3.y, 2.5, 2.5, `rgba(216,206,184,${(a*0.85).toFixed(2)})`));
+      }
+    }
 
     function renderPierce(t) {
-      const TOTAL = 2.30;
-      let az = 0.14, ay = -1.38, apitch = 0, d1y = 0, d1Flash = 0, d1Hp = '6', d2y = 1.38, d2Flash = 0, d2Hp = '4';
-      let beamP = -1, hit1P = -1, hit2P = -1, pop1P = -1, pop2P = -1, shake = 0;
+      const g = host.gravity;
+      const HIT_T = 0.56;
+      // Invoke the shared upward launch physics module for Target 1 (front-row)
+      const launch = PasswatchStage.evalUpwardLaunch(t - HIT_T, {
+        mode: 'pierce_flip',
+        g,
+        baseX: 0,
+        baseY: 0,
+        baseZ: 0.14,
+        peakZ: 1.80,
+        knockY: 0.24,
+        flipSign: -1
+      });
+      const TOTAL = HIT_T + launch.T_ACTIVE + 0.72;
 
-      if (t < 0.24) { const u = easeOutCubic(t / 0.24); az = 0.14 + 0.72 * u; apitch = -0.20 * u; phaseTag.textContent = '长枪抬升瞄准'; }
-      else if (t < 0.36) { const u = (t - 0.24) / 0.12; az = 0.86; ay = -1.38 - 0.16 * u; apitch = -0.26; phaseTag.textContent = '短蓄力聚矛'; }
-      else if (t < 0.48) { const u = easeInOutQuad((t - 0.36) / 0.12); ay = -1.54 + 0.66 * u; az = 0.86 - 0.38 * u; apitch = -0.26 + 0.38 * u; beamP = u * 0.45; phaseTag.textContent = '猩红主矛突刺'; }
-      else if (t < 0.56) { ay = -0.88; az = 0.48; apitch = 0.12; beamP = 0.55; d1Flash = 1.0; d1Hp = '2'; hit1P = (t - 0.48) / 0.30; shake = 3.6; phaseTag.textContent = '前排定帧 (-4) · 贯通后排'; }
-      else {
-        const rt = t - 0.56, retU = clamp01(rt / 0.30);
+      let az = 0.14, ay = -1.38, apitch = 0;
+      let d1Flash = launch.flash, d1Hp = '6';
+      let d2y = 1.38, d2Flash = 0, d2Hp = '4';
+      let beamP = -1, hit1P = -1, hit2P = -1, pop1P = -1, pop2P = -1, shake = launch.shake;
+
+      if (t < 0.24) {
+        const u = easeOutCubic(t / 0.24);
+        az = 0.14 + 0.72 * u; apitch = -0.20 * u;
+        phaseTag.textContent = '长枪抬升瞄准';
+      } else if (t < 0.36) {
+        const u = (t - 0.24) / 0.12;
+        az = 0.86; ay = -1.38 - 0.16 * u; apitch = -0.26;
+        phaseTag.textContent = '短蓄力聚矛';
+      } else if (t < 0.48) {
+        const u = easeInOutQuad((t - 0.36) / 0.12);
+        ay = -1.54 + 0.66 * u; az = 0.86 - 0.40 * u; apitch = -0.26 + 0.42 * u;
+        beamP = u * 0.45;
+        phaseTag.textContent = '猩红主矛突刺';
+      } else if (t < HIT_T) {
+        ay = -0.88; az = 0.46; apitch = 0.16; beamP = 0.55;
+        d1Flash = 1.0; d1Hp = '2'; hit1P = (t - 0.48) / 0.30; shake = Math.max(shake, 3.8);
+        phaseTag.textContent = '前排定帧 (-4) · 挑飞掀起';
+      } else {
+        const rt = t - HIT_T, retU = clamp01(rt / 0.30);
         ay = -0.88 * (1 - easeOutCubic(retU)) + (-1.38) * easeOutCubic(retU);
-        az = 0.48 * (1 - easeOutCubic(retU)) + 0.14 * easeOutCubic(retU);
-        apitch = 0.12 * (1 - easeOutCubic(retU)); beamP = clamp01(0.55 + rt / 0.24);
-        d1y = Math.sin(clamp01(rt / 0.24) * Math.PI) * 0.30; d1Flash = Math.max(0, 1 - rt / 0.18); d1Hp = '2';
-        hit1P = clamp01((t - 0.48) / 0.34); pop1P = clamp01(rt / 0.72);
-        if (rt >= 0.05) { const rt2 = rt - 0.05; d2y = 1.38 + Math.sin(clamp01(rt2 / 0.26) * Math.PI) * 0.28; d2Flash = Math.max(0, 1 - rt2 / 0.20); d2Hp = '2'; hit2P = clamp01(rt2 / 0.38); pop2P = clamp01(rt2 / 0.78); if (rt2 < 0.12) shake = 2.8; phaseTag.textContent = rt2 < 0.38 ? '暖金穿刺次级命中 (-2)' : '双格穿刺落定'; }
+        az = 0.46 * (1 - easeOutCubic(retU)) + 0.14 * easeOutCubic(retU);
+        apitch = 0.16 * (1 - easeOutCubic(retU));
+        beamP = clamp01(0.55 + rt / 0.24);
+        d1Hp = '2';
+        hit1P = clamp01((t - 0.48) / 0.34);
+        pop1P = clamp01(rt / 0.72);
+
+        if (rt >= 0.05) {
+          const rt2 = rt - 0.05;
+          d2y = 1.38 + Math.sin(clamp01(rt2 / 0.26) * Math.PI) * 0.28;
+          d2Flash = Math.max(0, 1 - rt2 / 0.20); d2Hp = '2';
+          hit2P = clamp01(rt2 / 0.38); pop2P = clamp01(rt2 / 0.78);
+          if (rt2 < 0.12) shake = Math.max(shake, 2.8);
+        }
+
+        if (launch.phase === 'air') {
+          phaseTag.textContent = `前排击飞翻转 ${launch.T_AIR.toFixed(2)}s · 穿刺后排 (-2)`;
+        } else if (launch.phase === 'bounce') {
+          phaseTag.textContent = '前排落地弹性微弹';
+        } else {
+          phaseTag.textContent = '双格穿刺落定';
+        }
       }
 
       cam.state.shakeX = shake * Math.sin(t * 150); cam.state.shakeY = shake * Math.cos(t * 170);
@@ -193,14 +279,21 @@
       if (hit2P >= 0 && hit2P < 1) glows.push({ c: 0, r: 1, a: 1 - hit2P, fill: 'rgba(246,192,72,0.24)', stroke: 'rgba(255,228,136,0.92)' });
       drawBoard(glows);
 
-      queueCard3D({ gx: 0, gy: d2y, gz: 0.14, art: '#3b4f66', atk: '3', hp: d2Hp, flash: d2Flash, flashCol: '255,228,136' });
-      queueCard3D({ gx: 0, gy: d1y, gz: 0.14, art: '#543844', atk: '3', hp: d1Hp, flash: d1Flash, flashCol: '255,134,142' });
-      queueCard3D({ gx: 0, gy: ay,  gz: az, pitchX: apitch, art: '#612d32', atk: '4', hp: '5' });
+      if (launch.blastP >= 0) queueLaunchBlast(0, 0, launch.blastP);
+      if (launch.landP >= 0) queueLandingDust(launch.gx, launch.gy, launch.landP);
 
-      if (beamP > 0 && t < 0.88) {
-        const fade = t < 0.62 ? 1 : clamp01(1 - (t - 0.62) / 0.26), reachY = -0.72 + easeOutCubic(clamp01(beamP * 1.15)) * 2.65;
-        const pStart = project(0, -0.74, 0.38), pMid = project(0, Math.min(0.22, reachY), 0.30), pEnd = project(0, reachY, 0.28);
-        pushDraw(Math.min(pStart.vz, pEnd.vz) - 1, () => {
+      queueCard3D({ gx: 0, gy: d2y, gz: 0.14, art: '#3b4f66', atk: '3', hp: d2Hp, flash: d2Flash, flashCol: '255,228,136' });
+      queueCard3D({
+        gx: launch.gx, gy: launch.gy, gz: launch.gz,
+        pitchX: launch.pitchX, rollY: launch.rollY, yawZ: launch.yawZ,
+        art: '#543844', atk: '3', hp: d1Hp, flash: d1Flash, flashCol: '255,134,142'
+      });
+      queueCard3D({ gx: 0, gy: ay, gz: az, pitchX: apitch, art: '#612d32', atk: '4', hp: '5' });
+
+      if (beamP > 0 && t < 0.90) {
+        const fade = t < 0.64 ? 1 : clamp01(1 - (t - 0.64) / 0.26), reachY = -0.72 + easeOutCubic(clamp01(beamP * 1.15)) * 2.65;
+        const pStart = project(0, -0.74, 0.34), pMid = project(0, Math.min(0.22, reachY), 0.26), pEnd = project(0, reachY, 0.26);
+        pushDraw(Math.min(pStart.vz, pEnd.vz) - 0.2, () => {
           ctx.save(); ctx.globalAlpha = fade;
           ctx.strokeStyle = 'rgba(236,56,74,0.82)'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(pStart.x, pStart.y); ctx.lineTo(pMid.x, pMid.y); ctx.stroke();
           if (reachY > 0.20) { ctx.strokeStyle = 'rgba(248,194,72,0.84)'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(pMid.x, pMid.y); ctx.lineTo(pEnd.x, pEnd.y); ctx.stroke(); }
@@ -216,7 +309,7 @@
         const rW = 0.35 + easeOutCubic(hit2P) * 0.65, pts = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return project(Math.cos(a) * rW, 1.38 + Math.sin(a) * rW, 0.26); });
         pushDraw(project(0, 1.38, 0.26).vz - 1, () => drawPoly(pts, `rgba(255,206,92,${((1 - hit2P) * 0.24).toFixed(2)})`, `rgba(255,240,174,${(1 - hit2P).toFixed(2)})`, 2.0));
       }
-      queuePopup(0, 0, 0.50, '-4', '#ff6472', pop1P);
+      queuePopup(launch.gx, launch.gy, Math.max(0.55, launch.gz + 0.35), '-4', '#ff6472', pop1P);
       queuePopup(0, 1.38, 0.50, '-2 穿刺', '#ffd872', pop2P);
       flushQueue();
       return TOTAL;
@@ -309,7 +402,7 @@
       document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
       const notes = {
-        pierce: '长枪穿刺双格：对齐 0.2.0 穿刺——猩红主光矛贯通前排（-4），错峰 0.05s 暖金贯通次级后排（-2）',
+        pierce: '长枪穿刺双格：主光矛命中前排后调用「下方冲力抛翻」模块将其 360° 掀起翻转落地，暖金光矛贯通后排（-2）',
         banner: '军旗光环增幅：石砖托举立起 3D 军旗 → 暖金八角光环扩散 → 战术光丝连结友军并弹出 +1/+1',
         lethal: '主将终局击破：0.14s 重定帧 + 暗角聚焦 → 金红裂纹蔓延 → 10 片慢动作重力崩碎与终局光柱'
       };

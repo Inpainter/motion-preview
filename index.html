@@ -222,8 +222,8 @@
           { name: '手牌弃置 · 自上而下瓦解', src: 'previews/card_lifecycle_preview.html#embed=1&style=crystal&action=disappear', note: '逆向自上而下晶化消散，邻牌平滑合拢' },
           { name: '召唤落场 · 石砖托举升起', src: 'previews/card_lifecycle_preview.html#embed=1&style=stone&action=appear', note: '石砖托举由地面升起并伴随碎尘（适合建筑/召唤物）' },
           { name: '退场收束 · 石砖沉降', src: 'previews/card_lifecycle_preview.html#embed=1&style=stone&action=disappear', note: '短暂震颤后垂直沉降回石砖底座' },
-          { name: '部署登场 · 物理拍落', src: 'previews/card_lifecycle_preview.html#embed=1&style=shatter&action=appear', note: '实体厚边牌高位倾角拍落定格与微弹' },
-          { name: '阵亡退场 · 6 片物理崩碎', src: 'previews/card_lifecycle_preview.html#embed=1&style=shatter&action=disappear', note: '受击掀翻并按重力 g 碎裂成 6 块厚黄铜边碎片' },
+          { name: '部署登场 · 物理拍落', src: 'previews/card_lifecycle_preview.html#embed=1&style=shatter&action=appear', note: '120Hz 四角刚体求解：重力加速下坠 → 单边先磕地产生力矩拍平与二次微弹' },
+          { name: '阵亡退场 · 6 片物理崩碎', src: 'previews/card_lifecycle_preview.html#embed=1&style=shatter&action=disappear', note: '受击掀翻并按重力 g 碎裂成 6 块厚黄铜边碎片（带地面弹跳）' },
           { name: '法术生成 · 金焰凝现', src: 'previews/card_lifecycle_preview.html#embed=1&style=ember&action=appear', note: '自下而上金焰锋面烧灼显现' },
           { name: '法术消耗 · 金焰燃尽', src: 'previews/card_lifecycle_preview.html#embed=1&style=ember&action=disappear', note: '释放完毕后自下而上金焰燃尽退场' },
         ]
@@ -303,7 +303,7 @@
       {
         title: '十一 · 战术穿刺 / 军旗 / 终局',
         items: [
-          { name: '战术 · 长枪穿刺双格', src: 'previews/tactical_combat_preview.html#embed=1&mode=pierce', note: '猩红主光矛击中前排定帧（-4），错峰 0.05s 暖金贯通次级后排（-2）' },
+          { name: '战术 · 长枪穿刺双格', src: 'previews/tactical_combat_preview.html#embed=1&mode=pierce', note: '主光矛击中前排并调用「下方冲力抛翻」模块将其 360° 掀起翻转落地，暖金光矛贯通后排（-2）' },
           { name: '战术 · 军旗光环增幅', src: 'previews/tactical_combat_preview.html#embed=1&mode=banner', note: '石砖托举立起 3D 军旗 → 暖金八角光环扩散 → 战术光丝连结友军 +1/+1' },
           { name: '终局 · 主将 10 片慢动作崩碎', src: 'previews/tactical_combat_preview.html#embed=1&mode=lethal', note: '0.14s 重定帧 + 暗角聚焦 → 金红裂纹蔓延 → 10 片厚边慢动作崩碎与金色终局光柱' },
         ]

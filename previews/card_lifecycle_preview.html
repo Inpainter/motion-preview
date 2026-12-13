@@ -96,6 +96,146 @@
       if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
     }
 
+    // 120 Hz rigid-body 4-corner ground-contact solver for realistic physical card slam
+    const CARD_HW = 0.62, CARD_HH = 0.76, CARD_THICK = 0.14, CARD_HT = 0.07;
+    const SLAM_CORNERS = [
+      [-CARD_HW, -CARD_HH, -CARD_HT],
+      [ CARD_HW, -CARD_HH, -CARD_HT],
+      [ CARD_HW,  CARD_HH, -CARD_HT],
+      [-CARD_HW,  CARD_HH, -CARD_HT],
+    ];
+
+    function simulateCardSlam(targetT, g) {
+      const DT = 1 / 120;
+      const zFloor = 0.01;
+      // Uniform thick rectangular slab moments of inertia (m = 1)
+      const Ix = (CARD_HH * CARD_HH + CARD_HT * CARD_HT) / 3;
+      const Iy = (CARD_HW * CARD_HW + CARD_HT * CARD_HT) / 3;
+
+      let z = 1.66;       // Center of mass height
+      let vz = -1.15;     // Crisp downward release toss
+      let pitch = 0.42;   // ~24 deg nose-down so front edge hits first
+      let roll = 0.16;    // ~9 deg organic side tilt so one corner leads slightly
+      let yaw = -0.055;   // Subtle hand placement angle
+      let wx = -0.22;     // Keep tilt through fall (no artificial pre-flattening)
+      let wy = -0.08;
+      let wz = 0.08;
+
+      const impacts = [];
+      let curT = 0;
+      const steps = Math.min(260, Math.floor(Math.max(0, targetT) / DT));
+
+      for (let s = 0; s < steps; s++) {
+        vz -= g * DT;
+        z += vz * DT;
+        pitch += wx * DT;
+        roll += wy * DT;
+        yaw += wz * DT;
+
+        let stepJ = 0, hitX = 0, hitY = 0, hitCount = 0;
+        let touching = false;
+
+        // 4 PGS iterations handle simultaneous multi-corner slaps cleanly
+        for (let iter = 0; iter < 4; iter++) {
+          const cp = Math.cos(pitch), sp = Math.sin(pitch);
+          const cr = Math.cos(roll),  sr = Math.sin(roll);
+          const cy = Math.cos(yaw),   sy = Math.sin(yaw);
+
+          for (let i = 0; i < 4; i++) {
+            const lx = SLAM_CORNERS[i][0], ly = SLAM_CORNERS[i][1], lz = SLAM_CORNERS[i][2];
+            // Exact rotation: Roll(Y) -> Pitch(X) -> Yaw(Z)
+            const x1 = lx * cr + lz * sr;
+            const z1 = -lx * sr + lz * cr;
+            const y2 = ly * cp - z1 * sp;
+            const z2 = ly * sp + z1 * cp;
+            const zc = z + z2;
+
+            if (zc < zFloor) {
+              touching = true;
+              // Exact analytical Jacobian of zc w.r.t. (pitch, roll)
+              const Jp = y2;
+              const Jr = -x1 * cp;
+              const K = 1 + (Jp * Jp) / Ix + (Jr * Jr) / Iy;
+
+              const vc = vz + wx * Jp + wy * Jr;
+              if (vc < 0) {
+                const spd = -vc;
+                const e = spd > 1.35 ? 0.28 : (spd > 0.55 ? 0.14 : 0.0);
+                const J = -(1 + e) * vc / K;
+                vz += J;
+                wx += (J * Jp) / Ix;
+                wy += (J * Jr) / Iy;
+
+                if (iter === 0) {
+                  stepJ += J;
+                  const wxPos = x1 * cy - y2 * sy;
+                  const wyPos = x1 * sy + y2 * cy;
+                  hitX += wxPos;
+                  hitY += wyPos;
+                  hitCount++;
+                }
+              }
+
+              // Exact mass-weighted positional projection (pivots around contacting corner)
+              const pen = zFloor - zc;
+              if (pen > 0) {
+                const lam = (pen * 0.85) / K;
+                z += lam;
+                pitch += (lam * Jp) / Ix;
+                roll += (lam * Jr) / Iy;
+              }
+            }
+          }
+        }
+
+        if (touching) {
+          // Contact friction damps micro-chatter while keeping real angular momentum on big hits
+          wx *= 0.965;
+          wy *= 0.965;
+          wz *= 0.86;
+          if (Math.abs(vz) < 0.7 && Math.abs(wx) < 1.2 && Math.abs(wy) < 1.2) {
+            yaw *= 0.92;
+          }
+        } else {
+          wx *= 0.998;
+          wy *= 0.998;
+        }
+
+        curT += DT;
+        if (stepJ > 0.32 && hitCount > 0) {
+          const last = impacts[impacts.length - 1];
+          if (!last || curT - last.t > 0.042) {
+            impacts.push({ t: curT, J: stepJ, x: hitX / hitCount, y: hitY / hitCount });
+          } else {
+            last.J += stepJ;
+          }
+        }
+      }
+
+      // Snap tiny sub-pixel residual jitter once energy is exhausted
+      const energy = 0.5 * vz * vz + 0.5 * Ix * wx * wx + 0.5 * Iy * wy * wy;
+      const settled = impacts.length >= 2 && energy < 0.035 && Math.abs(z - (zFloor + CARD_HT)) < 0.015;
+      if (settled) {
+        z = zFloor + CARD_HT;
+        pitch *= 0.3;
+        roll *= 0.3;
+      }
+
+      return { oz: z + CARD_HT, pitch, roll, yaw, impacts, settled };
+    }
+
+    function simulateShardZ(vz0, t, g) {
+      // Single elastic ground bounce (e = 0.38) for falling shatter fragments
+      const z0 = 0.28, zFloor = 0.04;
+      const disc = vz0 * vz0 + 2 * g * (z0 - zFloor);
+      const tHit = (vz0 + Math.sqrt(Math.max(0, disc))) / g;
+      if (t <= tHit) return Math.max(zFloor, z0 + vz0 * t - 0.5 * g * t * t);
+      const vImpact = Math.sqrt(Math.max(0, disc));
+      const vBounce = vImpact * 0.38;
+      const tb = t - tHit;
+      return Math.max(zFloor, zFloor + vBounce * tb - 0.5 * g * tb * tb);
+    }
+
     function drawBaseTile(slotGlow = 0, slotColor = 'rgba(244,210,120,') {
       const bg = ctx.createLinearGradient(0, 0, 0, H);
       bg.addColorStop(0, '#1e2730'); bg.addColorStop(1, '#2b363e');
@@ -157,26 +297,56 @@
     }
 
     function drawCard(opts = {}) {
-      const { ox = 0, oy = 0, oz = 0.14, tiltX = 0, tiltZ = 0, alpha = 1, flash = 0, maskFn = null, edgeColor = '#7cf7ff', clipBottomZ = null } = opts;
+      const { ox = 0, oy = 0, oz = 0.15, tiltX = 0, tiltY = 0, tiltZ = 0, alpha = 1, flash = 0, maskFn = null, edgeColor = '#7cf7ff', clipBottomZ = null } = opts;
       if (alpha <= 0.01) return;
       ctx.save(); ctx.globalAlpha = clamp01(alpha);
-      const hw = 0.62, hh = 0.76, thick = 0.14;
-      const pt = (lx, ly, lz) => {
-        const cy = Math.cos(tiltX), sy = Math.sin(tiltX), cz = Math.cos(tiltZ), sz = Math.sin(tiltZ);
-        const rx = lx * cz - ly * sz, ry = lx * sz + ly * cz;
-        const ry2 = ry * cy - lz * sy, rz2 = ry * sy + lz * cy;
-        let wz = oz + rz2;
+
+      const hw = CARD_HW, hh = CARD_HH, thick = CARD_THICK, ht = CARD_HT;
+      const zCm = oz - ht;
+      const cp = Math.cos(tiltX), sp = Math.sin(tiltX);
+      const cr = Math.cos(tiltY), sr = Math.sin(tiltY);
+      const cz = Math.cos(tiltZ), sz = Math.sin(tiltZ);
+
+      const worldPt = (lx, ly, lz) => {
+        const lzRel = lz + ht;
+        // Exact same Roll(Y) -> Pitch(X) -> Yaw(Z) order as rigid-body solver
+        const x1 = lx * cr + lzRel * sr;
+        const z1 = -lx * sr + lzRel * cr;
+        const y2 = ly * cp - z1 * sp;
+        const z2 = ly * sp + z1 * cp;
+        const wx = ox + (x1 * cz - y2 * sz);
+        const wy = oy + (x1 * sz + y2 * cz);
+        let wz = zCm + z2;
         if (clipBottomZ !== null) wz = Math.max(clipBottomZ, wz);
-        return project(ox + rx, oy + ry2, wz);
+        return { x: wx, y: wy, z: wz };
       };
+      const pt = (lx, ly, lz) => { const w = worldPt(lx, ly, lz); return project(w.x, w.y, w.z); };
+
+      // True tilted contact shadow: low edge meets its own shadow first!
       if (clipBottomZ === null || oz > 0.02) {
-        const shScale = clamp01(1 - Math.max(0, oz - 0.14) * 0.35);
-        drawPoly([project(ox-hw*1.02,oy-hh*1.02,0.01), project(ox+hw*1.02,oy-hh*1.02,0.01), project(ox+hw*1.02,oy+hh*1.02,0.01), project(ox-hw*1.02,oy+hh*1.02,0.01)], `rgba(10,14,20,${(0.38*shScale*alpha).toFixed(2)})`, null);
+        const botW = [
+          worldPt(-hw, -hh, -thick), worldPt(hw, -hh, -thick),
+          worldPt(hw,  hh, -thick),  worldPt(-hw, hh, -thick),
+        ];
+        const avgH = (botW[0].z + botW[1].z + botW[2].z + botW[3].z) * 0.25;
+        const shAlpha = clamp01(0.46 - Math.max(0, avgH) * 0.16) * alpha;
+        const shPts = botW.map(w => {
+          const h = Math.max(0, w.z - 0.01);
+          return project(w.x + h * 0.14, w.y + h * 0.10, 0.01);
+        });
+        drawPoly(shPts, `rgba(8,12,18,${shAlpha.toFixed(2)})`, null);
       }
+
       if (!maskFn) {
-        drawPoly([pt(-hw,-hh,-thick), pt(hw,-hh,-thick), pt(hw,-hh,0), pt(-hw,-hh,0)], '#705224', '#473314', 0.8);
-        drawPoly([pt(hw,-hh,-thick), pt(hw,hh,-thick), pt(hw,hh,0), pt(hw,-hh,0)], '#543c19', '#473314', 0.8);
-        drawPoly([pt(-hw,-hh,-thick), pt(-hw,hh,-thick), pt(-hw,hh,0), pt(-hw,-hh,0)], '#84622b', '#473314', 0.8);
+        const walls = [
+          { pts: [pt(-hw,-hh,-thick), pt(hw,-hh,-thick), pt(hw,-hh,0), pt(-hw,-hh,0)], col: '#785725' },
+          { pts: [pt(hw,-hh,-thick),  pt(hw,hh,-thick),  pt(hw,hh,0),  pt(hw,-hh,0)],  col: '#5c421c' },
+          { pts: [pt(hw,hh,-thick),   pt(-hw,hh,-thick), pt(-hw,hh,0), pt(hw,hh,0)],   col: '#4d3616' },
+          { pts: [pt(-hw,hh,-thick),  pt(-hw,-hh,-thick),pt(-hw,-hh,0),pt(-hw,hh,0)],  col: '#8a662c' },
+        ];
+        walls.sort((a, b) => (b.pts[0].vz + b.pts[1].vz) - (a.pts[0].vz + a.pts[1].vz));
+        for (const w of walls) drawPoly(w.pts, w.col, '#3d2c12', 0.85);
+
         drawPoly([pt(-hw,-hh,0), pt(hw,-hh,0), pt(hw,hh,0), pt(-hw,hh,0)], '#c79b44', '#f7df94', 1.5);
         drawPoly([pt(-hw*0.82,-hh*0.84,0.01), pt(hw*0.82,-hh*0.84,0.01), pt(hw*0.82,hh*0.84,0.01), pt(-hw*0.82,hh*0.84,0.01)], '#2a3c54', '#5c431d', 1);
         drawPoly([pt(-0.34,-0.42,0.02), pt(0.34,-0.42,0.02), pt(0.22,0.14,0.02), pt(-0.22,0.14,0.02)], '#3e5e7d', null);
@@ -199,14 +369,84 @@
       ctx.restore();
     }
 
+    function drawSlamDust(ix, iy, p, strength) {
+      if (p <= 0 || p >= 1) return;
+      const a = 1 - p;
+      const rW = 0.25 + easeOutCubic(p) * (0.45 + strength * 0.14);
+      const pts = Array.from({ length: 12 }, (_, i) => {
+        const ang = (i / 12) * Math.PI * 2;
+        return project(ix + Math.cos(ang) * rW, iy + Math.sin(ang) * rW, 0.025);
+      });
+      drawPoly(pts, null, `rgba(232,220,192,${(a * clamp01(0.45 + strength * 0.12)).toFixed(2)})`, strength > 2.2 ? 1.6 : 1.1);
+      const count = Math.min(14, Math.max(5, Math.round(strength * 3.2)));
+      for (let i = 0; i < count; i++) {
+        const pt = particles[i];
+        const dist = 0.16 + easeOutCubic(p) * (0.45 + strength * 0.14) * pt.spd;
+        const s = project(ix + Math.cos(pt.a) * dist, iy + Math.sin(pt.a) * dist, 0.04 + p * 0.34 - p * p * 0.28);
+        pxRect(s.x, s.y, pt.size - 1, pt.size - 1, `rgba(224,214,190,${(a * 0.82).toFixed(2)})`);
+      }
+    }
+
     function render(now) {
       const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
       simTime += dt * host.timeScale;
-      if (host.autoLoop && simTime > DUR + HOLD) {
+
+      const isRigidSlam = style === 'shatter' && action === 'appear';
+      const slamCycle = isRigidSlam ? (1.05 * Math.sqrt(24 / host.gravity) + 0.85) : (DUR + HOLD);
+
+      if (host.autoLoop && simTime > slamCycle) {
         if (!lockedAction) action = (action === 'appear') ? 'disappear' : 'appear';
         simTime = 0;
       }
       const p = clamp01(simTime / DUR);
+
+      cam.state.shakeX = 0;
+      cam.state.shakeY = 0;
+
+      if (isRigidSlam) {
+        const st = simulateCardSlam(simTime, host.gravity);
+        // Compute camera micro-shake from rigid-body impact impulses
+        let shake = 0;
+        let slotGlow = 0;
+        let cardFlash = 0;
+        for (const imp of st.impacts) {
+          const dtImp = simTime - imp.t;
+          if (dtImp >= 0 && dtImp < 0.14) {
+            const env = 1 - dtImp / 0.14;
+            shake = Math.max(shake, Math.min(3.4, imp.J * 0.55) * env);
+          }
+          if (dtImp >= 0 && dtImp < 0.36) {
+            const env = 1 - dtImp / 0.36;
+            slotGlow = Math.max(slotGlow, clamp01(imp.J * 0.24) * env);
+            if (dtImp < 0.12) cardFlash = Math.max(cardFlash, clamp01(imp.J * 0.10) * (1 - dtImp / 0.12));
+          }
+        }
+        cam.state.shakeX = shake * Math.sin(simTime * 155);
+        cam.state.shakeY = shake * Math.cos(simTime * 180);
+        cam.update();
+        ctx.clearRect(0, 0, W, H);
+
+        const nImp = st.impacts.length;
+        if (nImp === 0) phaseTag.textContent = `重力加速下坠 (g=${host.gravity})`;
+        else if (nImp === 1) phaseTag.textContent = '一磕 · 前缘触地力矩拍平';
+        else if (!st.settled) phaseTag.textContent = '二磕 · 对侧反弹阻尼落定';
+        else phaseTag.textContent = '落定 · 贴合石砖';
+
+        hudTag.textContent = '物理拍落（120Hz 四角刚体求解）：重力加速下坠 → 单边先磕地产生力矩拍平 → 反向微翘与二次落定';
+
+        drawBaseTile(slotGlow, 'rgba(246,204,116,');
+        for (const imp of st.impacts) {
+          const dtImp = simTime - imp.t;
+          if (dtImp >= 0 && dtImp < 0.38) {
+            drawSlamDust(imp.x, imp.y, dtImp / 0.38, imp.J);
+          }
+        }
+        drawCard({ oz: st.oz, tiltX: st.pitch, tiltY: st.roll, tiltZ: st.yaw, flash: cardFlash });
+        camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+        requestAnimationFrame(render);
+        return;
+      }
+
       cam.update();
       ctx.clearRect(0, 0, W, H);
 
@@ -270,7 +510,7 @@
         if (action === 'appear') {
           const e = easeOutBack(p);
           drawBaseTile(Math.sin(p * Math.PI), 'rgba(244,212,126,');
-          drawCard({ oz: -0.34 + 0.48 * e, clipBottomZ: 0.01, flash: Math.max(0, 1 - Math.abs(p - 0.55) * 4) * 0.35 });
+          drawCard({ oz: -0.34 + 0.49 * e, clipBottomZ: 0.01, flash: Math.max(0, 1 - Math.abs(p - 0.55) * 4) * 0.35 });
           if (p > 0.15 && p < 0.85) {
             const dp = (p - 0.15) / 0.7;
             for (const pt of particles.slice(0, 12)) {
@@ -281,31 +521,24 @@
         } else {
           const shake = p < 0.2 ? Math.sin(p * 85) * 0.04 : 0, sink = p < 0.2 ? 0 : easeInQuad((p - 0.2) / 0.8);
           drawBaseTile(Math.sin(p * Math.PI) * 0.85, 'rgba(200,165,92,');
-          if (sink < 0.96) drawCard({ ox: shake, oz: 0.14 - sink * 0.52, clipBottomZ: 0.01, alpha: 1 - sink * 0.35 });
+          if (sink < 0.96) drawCard({ ox: shake, oz: 0.15 - sink * 0.52, clipBottomZ: 0.01, alpha: 1 - sink * 0.35 });
         }
       } else if (style === 'shatter') {
-        phaseTag.textContent = action === 'appear' ? 'APPEAR · 物理拍落' : `DISAPPEAR · 崩碎 (g=${host.gravity})`;
-        hudTag.textContent = action === 'appear' ? '物理拍落登场：厚黄铜实体牌由高处倾角拍落定格' : '阵亡物理崩碎：受击掀翻并按重力 g 碎裂成 6 块厚边碎片';
-        if (action === 'appear') {
-          const dropP = clamp01(p / 0.58), impactP = clamp01((p - 0.58) / 0.42);
-          const z = dropP < 1 ? (1.45 * Math.pow(1 - dropP, 2.2) + 0.14) : (0.14 + Math.sin(impactP * Math.PI) * 0.07);
-          drawBaseTile(impactP > 0 ? (1 - impactP) * 0.9 : 0, 'rgba(246,204,116,');
-          drawCard({ oz: z, tiltX: dropP < 1 ? (1 - dropP) * 0.38 : 0, flash: impactP > 0 && impactP < 0.35 ? 0.45 : 0 });
+        phaseTag.textContent = `DISAPPEAR · 崩碎 (g=${host.gravity})`;
+        hudTag.textContent = '阵亡物理崩碎：受击掀翻并按重力 g 碎裂成 6 块厚边碎片（带地面弹跳）';
+        const popP = clamp01(p / 0.22), flyT = Math.max(0, simTime - DUR * 0.22), flyP = clamp01(flyT / (DUR * 0.92));
+        drawBaseTile(popP * (1 - flyP), 'rgba(255,104,84,');
+        if (flyP <= 0) {
+          drawCard({ oz: 0.15 + popP * 0.24, tiltX: -popP * 0.36, flash: popP * 0.65 });
         } else {
-          const popP = clamp01(p / 0.22), flyT = Math.max(0, simTime - DUR * 0.22), flyP = clamp01(flyT / (DUR * 0.78));
-          drawBaseTile(popP * (1 - flyP), 'rgba(255,104,84,');
-          if (flyP <= 0) {
-            drawCard({ oz: 0.14 + popP * 0.24, tiltX: -popP * 0.36, flash: popP * 0.65 });
-          } else {
-            ctx.save(); ctx.globalAlpha = 1 - easeInQuad(flyP);
-            for (const sh of shards) {
-              const sx = sh.cx * 0.7 + sh.vx * flyT * 0.75, sy = sh.cy * 0.85 + sh.vy * flyT * 0.75;
-              const sz = Math.max(0.04, 0.28 + sh.vz0 * flyT - 0.5 * host.gravity * flyT * flyT);
-              const ang = sh.rot * flyT * 2.5, ca = Math.cos(ang), sa = Math.sin(ang), hw = sh.w * 0.55, hh = sh.h * 0.55;
-              drawPoly([[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([x, y]) => project(sx + x * ca - y * sa, sy + x * sa + y * ca, sz)), '#324861', '#e4ba64', 1.3);
-            }
-            ctx.restore();
+          ctx.save(); ctx.globalAlpha = clamp01(1 - easeInQuad(flyP));
+          for (const sh of shards) {
+            const sx = sh.cx * 0.7 + sh.vx * flyT * 0.75, sy = sh.cy * 0.85 + sh.vy * flyT * 0.75;
+            const sz = simulateShardZ(sh.vz0, flyT, host.gravity);
+            const ang = sh.rot * flyT * 2.5, ca = Math.cos(ang), sa = Math.sin(ang), hw = sh.w * 0.55, hh = sh.h * 0.55;
+            drawPoly([[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([x, y]) => project(sx + x * ca - y * sa, sy + x * sa + y * ca, sz)), '#324861', '#e4ba64', 1.3);
           }
+          ctx.restore();
         }
       } else {
         phaseTag.textContent = action === 'appear' ? 'APPEAR · 金焰凝现' : 'DISAPPEAR · 金焰燃尽';
@@ -313,7 +546,7 @@
         drawBaseTile(Math.sin(p * Math.PI), 'rgba(255,146,56,');
         const line = p * 1.18;
         drawCard({
-          oz: 0.14, edgeColor: action === 'appear' ? '#ffbe4f' : '#ff7c2b',
+          oz: 0.15, edgeColor: action === 'appear' ? '#ffbe4f' : '#ff7c2b',
           maskFn: (c) => {
             const v = c.bottomUp + (c.r - 0.5) * 0.16;
             if (action === 'appear') return v > line ? 'skip' : (v > line - 0.12 ? 'edge' : 'keep');

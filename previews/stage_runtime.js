@@ -1,5 +1,7 @@
 (function () {
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function clamp01(x) { return clamp(x, 0, 1); }
+  function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
 
   function parseParams() {
     const out = {};
@@ -75,6 +77,128 @@
       .pw-hud-bl { bottom: 8px; left: 8px; color: #9fb2c4; font-size: 11px; border-color: rgba(120,145,170,0.34); }
     `;
     document.head.appendChild(style);
+  }
+
+  // Reusable gravity-driven upward launch + 360-degree double-sided flip module
+  // Shared by upward_launch_preview.html and tactical_combat_preview.html (pierce primary hit)
+  function evalUpwardLaunch(t, opts) {
+    const cfg = Object.assign({
+      mode: 'eruption', // 'eruption' | 'shockwave' | 'shatter' | 'pierce_flip'
+      g: 24,
+      baseX: 0,
+      baseY: 0,
+      baseZ: 0.14,
+      peakZ: null,
+      knockX: null,
+      knockY: null,
+      flipSign: null,
+      shatterDur: 0.62
+    }, opts || {});
+
+    const g = Math.max(4, cfg.g);
+    const mode = cfg.mode;
+    const isShock = mode === 'shockwave';
+    const isShatter = mode === 'shatter';
+    const isPierce = mode === 'pierce_flip';
+
+    const peakZ = cfg.peakZ != null ? cfg.peakZ : (isShock ? 1.85 : (isPierce ? 1.80 : 2.05));
+    const knockX = cfg.knockX != null ? cfg.knockX : (isShock ? 0.52 : 0);
+    const knockY = cfg.knockY != null ? cfg.knockY : (isShock ? 0.48 : (isPierce ? 0.24 : 0));
+    const flipSign = cfg.flipSign != null ? cfg.flipSign : (isPierce ? -1 : 1);
+
+    const T_AIR = Math.sqrt((8 * peakZ) / g);
+    const bounceH = peakZ * 0.11;
+    const T_BOUNCE = Math.sqrt((8 * bounceH) / g);
+    const T_SHATTER = cfg.shatterDur;
+    const T_ACTIVE = T_AIR + (isShatter ? T_SHATTER : T_BOUNCE);
+
+    if (t < 0) {
+      return {
+        T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
+        phase: 'idle',
+        gx: cfg.baseX, gy: cfg.baseY, gz: cfg.baseZ,
+        pitchX: 0, rollY: 0, yawZ: 0,
+        flash: 0, blastP: -1, landP: -1, shatterT: -1, shake: 0,
+        cardVisible: true
+      };
+    }
+
+    if (t < T_AIR) {
+      const u = t / T_AIR;
+      const gz = cfg.baseZ + peakZ * 4 * u * (1 - u);
+      const disp = Math.sin(u * Math.PI * 0.85);
+      const gx = cfg.baseX + knockX * disp;
+      const gy = cfg.baseY + knockY * disp;
+
+      let pitchX, rollY, yawZ;
+      if (isShock) {
+        pitchX = flipSign * u * Math.PI * 2;
+        rollY = Math.sin(u * Math.PI) * 0.55;
+        yawZ = Math.sin(u * Math.PI) * 0.35;
+      } else if (isShatter) {
+        pitchX = flipSign * u * Math.PI * 1.55;
+        rollY = u * 0.48;
+        yawZ = 0;
+      } else if (isPierce) {
+        pitchX = flipSign * u * Math.PI * 2;
+        rollY = Math.sin(u * Math.PI) * 0.26;
+        yawZ = Math.sin(u * Math.PI) * 0.14;
+      } else {
+        pitchX = flipSign * u * Math.PI * 2;
+        rollY = Math.sin(u * Math.PI) * 0.28;
+        yawZ = Math.sin(u * Math.PI) * 0.16;
+      }
+
+      return {
+        T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
+        phase: 'air',
+        gx, gy, gz,
+        pitchX, rollY, yawZ,
+        flash: Math.max(0, 1 - t / 0.22),
+        blastP: t < 0.48 ? clamp01(t / 0.48) : -1,
+        landP: -1,
+        shatterT: -1,
+        shake: t < 0.16 ? (1 - t / 0.16) * 4.5 : 0,
+        cardVisible: true
+      };
+    }
+
+    if (isShatter) {
+      const shatterT = t - T_AIR;
+      const u = clamp01(shatterT / T_SHATTER);
+      return {
+        T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
+        phase: u < 1 ? 'shatter' : 'settled',
+        gx: cfg.baseX, gy: cfg.baseY, gz: cfg.baseZ,
+        pitchX: 0, rollY: 0, yawZ: 0,
+        flash: 0,
+        blastP: -1,
+        landP: shatterT < 0.38 ? clamp01(shatterT / 0.38) : -1,
+        shatterT,
+        shake: u < 0.25 ? (1 - u / 0.25) * 4.8 : 0,
+        cardVisible: false
+      };
+    }
+
+    const tb = t - T_AIR;
+    const u = clamp01(tb / T_BOUNCE);
+    const settleFactor = Math.sin(0.85 * Math.PI) * (1 - easeOutCubic(u));
+    return {
+      T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
+      phase: u < 1 ? 'bounce' : 'settled',
+      gx: cfg.baseX + knockX * settleFactor,
+      gy: cfg.baseY + knockY * settleFactor,
+      gz: cfg.baseZ + bounceH * 4 * u * (1 - u),
+      pitchX: flipSign * Math.sin(u * Math.PI * 2) * 0.12 * (1 - u),
+      rollY: Math.sin(u * Math.PI) * 0.08 * (1 - u),
+      yawZ: 0,
+      flash: 0,
+      blastP: -1,
+      landP: tb < 0.36 ? clamp01(tb / 0.36) : -1,
+      shatterT: -1,
+      shake: u < 0.35 ? (1 - u / 0.35) * 2.4 : 0,
+      cardVisible: true
+    };
   }
 
   let activeCam = null;
@@ -315,6 +439,7 @@
     clamp,
     parseParams,
     injectBaseStyles,
+    evalUpwardLaunch,
     createOrbitCamera,
     createHostBridge
   };
