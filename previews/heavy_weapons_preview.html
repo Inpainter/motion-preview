@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 重火力与轨道打击 3D 预览</title>
+  <script src="stage_runtime.js"></script>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <button data-mode="salvo" class="mode-btn">🚀 全弹发射</button>
+        <button data-mode="orbital" class="mode-btn">🛰️ 天基激光打击</button>
+        <button data-mode="fireball" class="mode-btn">☄️ 巨大火球抛射</button>
+      </div>
+      <div class="pw-grp">
+        <button id="btn-play">▶ 重播</button>
+        <button id="btn-loop" class="on">⇄ 连播</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">HEAVY</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const phaseTag = document.getElementById('phase-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    let simTime = 0, lastNow = performance.now();
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => updateButtons(),
+      onReplay: () => { simTime = 0; },
+      onCam: (preset) => cam.setPreset(preset)
+    });
+
+    let mode = host.params.mode || 'fireball';
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: -0.24, pitch: 0.62, dist: 7.8, targetZ: 0.45, fovScale: 1.42, centerY: 0.60,
+      onClick: () => { simTime = 0; }
+    });
+
+    const ATK_HOME = { x: -1.18, y: -1.32 }, DEF_HOME = { x: 1.18, y: 1.32 };
+    const DX = DEF_HOME.x - ATK_HOME.x, DY = DEF_HOME.y - ATK_HOME.y, DIST = Math.hypot(DX, DY);
+    const DIR_X = DX / DIST, DIR_Y = DY / DIST, PERP_X = -DIR_Y, PERP_Y = DIR_X, AIM_YAW = Math.atan2(-DIR_X, DIR_Y);
+
+    const MISSILES = [
+      { delay: 0.00, dur: 0.72, side: -1, flare: 1.55, lift1: 1.45, curl: -0.95, lift2: 1.85, hitOffX: -0.18, hitOffY: -0.12 },
+      { delay: 0.05, dur: 0.70, side:  1, flare: 1.65, lift1: 1.25, curl:  1.05, lift2: 1.70, hitOffX:  0.16, hitOffY: -0.10 },
+      { delay: 0.10, dur: 0.76, side: -1, flare: 2.05, lift1: 1.95, curl: -0.45, lift2: 2.30, hitOffX: -0.06, hitOffY:  0.15 },
+      { delay: 0.15, dur: 0.68, side:  1, flare: 1.15, lift1: 0.85, curl:  0.80, lift2: 1.25, hitOffX:  0.20, hitOffY:  0.08 },
+      { delay: 0.20, dur: 0.78, side: -1, flare: 1.35, lift1: 2.35, curl:  0.30, lift2: 2.55, hitOffX:  0.02, hitOffY: -0.04 },
+      { delay: 0.25, dur: 0.72, side:  1, flare: 2.10, lift1: 1.75, curl:  0.55, lift2: 2.15, hitOffX: -0.14, hitOffY:  0.14 },
+      { delay: 0.30, dur: 0.68, side: -1, flare: 1.05, lift1: 0.90, curl: -0.75, lift2: 1.15, hitOffX:  0.10, hitOffY: -0.16 },
+      { delay: 0.35, dur: 0.74, side:  1, flare: 1.75, lift1: 2.15, curl: -0.20, lift2: 2.35, hitOffX:  0.00, hitOffY:  0.04 },
+    ];
+    const sparks = Array.from({ length: 28 }, (_, i) => { const a = (i / 28) * Math.PI * 2 + (i % 3) * 0.14; return { a, spd: 0.65 + (i % 5) * 0.28, vz: 0.55 + (i % 4) * 0.34, sz: (i % 3 === 0) ? 3.5 : 2.5 }; });
+    const fbLobes = Array.from({ length: 12 }, (_, i) => ({ a: (i / 12) * Math.PI * 2, r: 0.72 + (i % 3) * 0.24, spd: 5.5 + (i % 4) * 1.8, sz: 4.5 + (i % 3) * 2 }));
+    const fbTrail = Array.from({ length: 18 }, (_, i) => ({ lag: 0.025 + i * 0.022, ox: ((i*37)%100/100 - 0.5)*0.36, oy: ((i*53)%100/100 - 0.5)*0.36, oz: ((i*29)%100/100 - 0.5)*0.28, sz: 7.5 - i * 0.28 }));
+
+    function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+    function project(gx, gy, gz = 0) { return cam.project(gx, gy, gz); }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+
+    function drawBoard() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#202b32'); bg.addColorStop(1, '#364a3e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      drawPoly([project(-2.8,-2.6,-0.08), project(2.8,-2.6,-0.08), project(2.8,2.6,-0.08), project(-2.8,2.6,-0.08)], '#c6bc9f', '#8e846c');
+      const tiles = [];
+      for (let r = -2; r <= 2; r++) for (let c = -1; c <= 1; c++) { const cx = c * 1.18, cy = r * 1.32; tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz }); }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.55, hh = 0.62;
+        drawPoly([project(tl.cx-hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy+hh,0), project(tl.cx-hw,tl.cy+hh,0)], (tl.r + tl.c) % 2 === 0 ? '#3f4c58' : '#3a4652', '#29323b');
+      }
+    }
+
+    function cardLocalToWorld(gx, gy, gz, pitchX, yawZ, lx, ly, lz) {
+      const cx = Math.cos(pitchX), sx = Math.sin(pitchX), cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
+      return { x: gx + (lx * cz - y1 * sz), y: gy + (lx * sz + y1 * cz), z: Math.max(0.02, gz + z1) };
+    }
+
+    function drawCard3D(opts) {
+      const { gx, gy, gz = 0.14, pitchX = 0, yawZ = 0, art = '#6b2830', atk = '5', hp = '6', isEnemy = false, flash = 0, flashColor = '255,250,235' } = opts;
+      const hw = 0.45, hh = 0.54, thick = 0.11;
+      const pt = (lx, ly, lz) => { const w = cardLocalToWorld(gx, gy, gz, pitchX, yawZ, lx, ly, lz); return project(w.x, w.y, w.z); };
+      const shAlpha = clamp01(0.42 - (gz - 0.14) * 0.22), shScale = 1.0 + Math.max(0, gz - 0.14) * 0.15;
+      const cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      drawPoly([[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([lx, ly]) => project(gx + (lx*cz-ly*sz)*shScale, gy + (lx*sz+ly*cz)*shScale, 0.02)), `rgba(10,14,20,${shAlpha.toFixed(2)})`, null);
+
+      const walls = [
+        { pts: [pt(-hw,-hh,-thick), pt(hw,-hh,-thick), pt(hw,-hh,0), pt(-hw,-hh,0)], col: '#785725' },
+        { pts: [pt(hw,-hh,-thick), pt(hw,hh,-thick), pt(hw,hh,0), pt(hw,-hh,0)], col: '#5c421c' },
+        { pts: [pt(hw,hh,-thick), pt(-hw,hh,-thick), pt(-hw,hh,0), pt(hw,hh,0)], col: '#4e3716' },
+        { pts: [pt(-hw,hh,-thick), pt(-hw,-hh,-thick), pt(-hw,-hh,0), pt(-hw,hh,0)], col: '#8a662c' },
+      ];
+      walls.sort((a, b) => (b.pts[0].vz+b.pts[1].vz) - (a.pts[0].vz+a.pts[1].vz));
+      for (const w of walls) drawPoly(w.pts, w.col, '#3d2c12', 0.8);
+
+      drawPoly([pt(-hw,-hh,0), pt(hw,-hh,0), pt(hw,hh,0), pt(-hw,hh,0)], '#c79b44', '#f7df94', 1.4);
+      drawPoly([pt(-hw*0.8,-hh*0.82,0.01), pt(hw*0.8,-hh*0.82,0.01), pt(hw*0.8,hh*0.82,0.01), pt(-hw*0.8,hh*0.82,0.01)], art, '#5c431d', 1);
+      const gem = pt(0, hh * 0.88, 0.02); pxRect(gem.x-2, gem.y-1.5, 4, 3, isEnemy ? '#ef5b5b' : '#4ee2d2');
+      const bl = pt(-hw*0.68,-hh*0.68,0.03), br = pt(hw*0.68,-hh*0.68,0.03);
+      pxRect(bl.x-5, bl.y-5, 10, 10, '#cf7e22'); pxRect(br.x-5, br.y-5, 10, 10, '#bf373f');
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5)); ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
+      if (flash > 0.01) drawPoly([pt(-hw,-hh,0.04), pt(hw,-hh,0.04), pt(hw,hh,0.04), pt(-hw,hh,0.04)], `rgba(${flashColor},${(flash*0.88).toFixed(2)})`, null);
+    }
+
+    function drawFloatingDmg(gx, gy, gz, text, color, p, big = false) {
+      if (p <= 0 || p >= 1) return;
+      const pos = project(gx, gy, gz + easeOutCubic(p) * (big ? 0.90 : 0.65)), a = p < 0.72 ? 1 : 1 - (p - 0.72) / 0.28;
+      ctx.save(); ctx.globalAlpha = clamp01(a);
+      const x = Math.round(pos.x), y = Math.round(pos.y), bw = big ? 30 : 22, bh = big ? 17 : 13;
+      pxRect(x-bw/2, y-bh/2, bw, bh, 'rgba(16,18,22,0.88)');
+      ctx.strokeStyle = color; ctx.lineWidth = big ? 1.5 : 1; ctx.strokeRect(x-bw/2, y-bh/2, bw, bh);
+      ctx.fillStyle = color; ctx.font = big ? 'bold 12px monospace' : 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(text, x, y + 0.5); ctx.restore();
+    }
+
+    function evalMissile(m, sx, sy, sz, t) {
+      const p0 = { x: sx + PERP_X*m.side*0.22, y: sy + PERP_Y*m.side*0.22, z: sz + 0.08 };
+      const p1 = { x: sx + PERP_X*m.side*m.flare - DIR_X*0.25, y: sy + PERP_Y*m.side*m.flare - DIR_Y*0.25, z: sz + m.lift1 };
+      const p2 = { x: DEF_HOME.x + PERP_X*m.curl - DIR_X*0.35, y: DEF_HOME.y + PERP_Y*m.curl - DIR_Y*0.35, z: m.lift2 };
+      const p3 = { x: DEF_HOME.x + m.hitOffX, y: DEF_HOME.y + m.hitOffY, z: 0.24 };
+      const u = 1 - t, b0 = u*u*u, b1 = 3*u*u*t, b2 = 3*u*t*t, b3 = t*t*t;
+      return { x: b0*p0.x+b1*p1.x+b2*p2.x+b3*p3.x, y: b0*p0.y+b1*p1.y+b2*p2.y+b3*p3.y, z: b0*p0.z+b1*p1.z+b2*p2.z+b3*p3.z };
+    }
+
+    function drawTargetingReticle(gx, gy, p, lockFlash) {
+      const rO = 1.18 - easeOutCubic(p) * 0.42, rI = 0.72 - easeOutCubic(p) * 0.26, a = clamp01(p * 3.0) * (0.85 + lockFlash * 0.15);
+      const oct = (r, rot, st, lw) => drawPoly(Array.from({ length: 8 }, (_, i) => { const ang = rot + (i/8)*Math.PI*2; return project(gx + Math.cos(ang)*r, gy + Math.sin(ang)*r*1.1, 0.04); }), null, st, lw);
+      oct(rO, p*1.4, `rgba(92,232,255,${(a*0.85).toFixed(2)})`, 1.5);
+      oct(rI, -p*2.1, `rgba(255,226,132,${(a*0.90).toFixed(2)})`, 1.3);
+      ctx.strokeStyle = lockFlash > 0.3 ? '#fff' : `rgba(140,245,255,${a.toFixed(2)})`; ctx.lineWidth = 1.4;
+      for (let i = 0; i < 4; i++) {
+        const ang = (i * Math.PI) / 2, pIn = project(gx + Math.cos(ang)*rI*0.45, gy + Math.sin(ang)*rI*0.45*1.1, 0.04), pOut = project(gx + Math.cos(ang)*rO*1.15, gy + Math.sin(ang)*rO*1.15*1.1, 0.04);
+        ctx.beginPath(); ctx.moveTo(pIn.x, pIn.y); ctx.lineTo(pOut.x, pOut.y); ctx.stroke();
+      }
+    }
+
+    function evalFireball(t) {
+      const x0 = ATK_HOME.x + DIR_X * 0.28, y0 = ATK_HOME.y + DIR_Y * 0.28, z0 = 0.96, z1 = 0.26;
+      return { x: x0 + (DEF_HOME.x - x0) * t, y: y0 + (DEF_HOME.y - y0) * t, z: z0 * (1 - t) + z1 * t + 4 * t * (1 - t) * 2.05 };
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+      simTime += dt * host.timeScale;
+      const isSalvo = mode === 'salvo', isFireball = mode === 'fireball';
+      // Gravity-driven fireball arc duration: T = sqrt(8 * H / g)
+      const T_FB_AIR = Math.sqrt((8 * 2.05) / host.gravity);
+      const FB_IMPACT = 0.34 + T_FB_AIR;
+      const TOTAL = isSalvo ? 3.00 : (isFireball ? (FB_IMPACT + 1.65) : 3.05);
+      if (host.autoLoop && simTime > TOTAL) simTime = 0;
+      const elapsed = simTime;
+
+      let aX = ATK_HOME.x, aY = ATK_HOME.y, aZ = 0.14, aPitch = 0, aYaw = 0;
+      let dX = DEF_HOME.x, dY = DEF_HOME.y, dZ = 0.14, dPitch = 0, dFlash = 0, shake = 0;
+      let defHp = isSalvo ? '8' : (isFireball ? '8' : '9');
+
+      if (isFireball) {
+        if (elapsed < 0.34) { const u = easeOutCubic(elapsed / 0.34); aZ = 0.14 + 0.64*u; aYaw = AIM_YAW*u; aPitch = 0.18*u; phaseTag.textContent = '巨大火球 · 凝聚抛射'; }
+        else if (elapsed < FB_IMPACT) {
+          const u = (elapsed - 0.34) / T_FB_AIR, settle = easeInOutQuad(clamp01((u - 0.18) / 0.50));
+          aZ = 0.78*(1-settle) + 0.14*settle; aYaw = AIM_YAW*(1-settle); aPitch = u < 0.18 ? (0.18 - u/0.18*0.34) : -0.16*(1-settle);
+          phaseTag.textContent = u < 0.52 ? `巨大火球 · 高抛 (g=${host.gravity})` : '巨大火球 · 加速坠砸!';
+        } else if (elapsed < FB_IMPACT + 0.08) { defHp = '2'; dFlash = 0.95; shake = 6.0; phaseTag.textContent = '巨大火球 · 爆裂定帧!'; }
+        else {
+          const u = clamp01((elapsed - (FB_IMPACT + 0.08)) / 0.90); defHp = '2';
+          if (u < 0.35) shake = (1 - u/0.35)*5.5; dFlash = Math.max(0, 1 - u*2.4);
+          const k = Math.sin(u*Math.PI)*Math.exp(-u*1.6)*0.52; dX = DEF_HOME.x + DIR_X*k; dY = DEF_HOME.y + DIR_Y*k; dZ = 0.14 + k*0.42; dPitch = -k*0.9;
+          phaseTag.textContent = u < 1 ? '巨大火球 · 烈焰冲击' : '巨大火球';
+        }
+      } else if (isSalvo) {
+        if (elapsed < 0.32) { const u = easeOutCubic(elapsed / 0.32); aZ = 0.14 + 0.64*u; aYaw = AIM_YAW*u; aPitch = 0.16*u; phaseTag.textContent = '全弹发射 · 展开弹舱'; }
+        else if (elapsed < 1.48) { aZ = 0.78; aYaw = AIM_YAW; const f = elapsed < 0.76 ? Math.sin((elapsed - 0.32)*44)*0.04 : 0; aX = ATK_HOME.x - DIR_X*(0.08+Math.max(0,f)); aY = ATK_HOME.y - DIR_Y*(0.08+Math.max(0,f)); aPitch = 0.16 - f*0.8; phaseTag.textContent = elapsed < 0.96 ? '全弹发射 · 齐射追踪' : '全弹发射 · 连环命中!'; }
+        else { const u = clamp01((elapsed - 1.48) / 0.44), e = easeInOutQuad(u); aX = ATK_HOME.x - DIR_X*0.08*(1-e); aY = ATK_HOME.y - DIR_Y*0.08*(1-e); aZ = 0.78*(1-e) + 0.14*e; aYaw = AIM_YAW*(1-e); aPitch = 0.16*(1-e); phaseTag.textContent = u < 1 ? '全弹发射 · 归位' : '全弹发射'; }
+        let hits = 0, maxF = 0, totK = 0;
+        for (const m of MISSILES) { const ht = 0.34 + m.delay + m.dur; if (elapsed >= ht) { hits++; const dth = elapsed - ht; if (dth < 0.28) { const env = 1 - dth/0.28; maxF = Math.max(maxF, env*0.85); shake = Math.max(shake, env*3.0); totK = Math.max(totK, Math.sin((dth/0.28)*Math.PI)*0.22); } } }
+        if (hits > 0) defHp = String(Math.max(1, 8 - hits));
+        dFlash = maxF; dX = DEF_HOME.x + DIR_X*totK; dY = DEF_HOME.y + DIR_Y*totK; dZ = 0.14 + totK*0.3; dPitch = -totK*0.7;
+      } else {
+        if (elapsed < 0.30) { aZ = 0.14 + 0.36 * easeOutCubic(elapsed / 0.30); phaseTag.textContent = '天基激光 · 轨道标定'; }
+        else if (elapsed < 0.74) { aZ = 0.50; phaseTag.textContent = elapsed < 0.52 ? '天基激光 · 坐标锁定' : '天基激光 · 聚焦!'; }
+        else if (elapsed < 1.42) { const u = (elapsed - 0.74) / 0.68, env = u < 0.75 ? 1 : (1 - (u - 0.75)/0.25); aZ = 0.50; defHp = '1'; shake = 5.6 * env; dFlash = 0.92 * env; dZ = 0.14 - 0.04 * env; phaseTag.textContent = '天基激光 · 主炮贯落!'; }
+        else { const u = clamp01((elapsed - 1.42) / 0.50), e = easeInOutQuad(u); aZ = 0.50*(1-e) + 0.14*e; defHp = '1'; phaseTag.textContent = u < 1 ? '天基激光 · 余烬冷却' : '天基激光'; }
+      }
+
+      cam.state.shakeX = shake * Math.sin(elapsed * 135); cam.state.shakeY = shake * Math.cos(elapsed * 160);
+      cam.update(); ctx.clearRect(0, 0, W, H);
+      drawBoard();
+
+      if (!isSalvo && !isFireball && elapsed >= 0.48 && elapsed < 1.40) {
+        const dim = elapsed < 0.74 ? clamp01((elapsed - 0.48)/0.26)*0.28 : Math.max(0, 1 - (elapsed - 0.74)/0.66)*0.28;
+        ctx.fillStyle = `rgba(6,12,22,${dim.toFixed(2)})`; ctx.fillRect(0, 0, W, H);
+      }
+      if (!isSalvo && !isFireball && elapsed < 1.46) drawTargetingReticle(DEF_HOME.x, DEF_HOME.y, clamp01(elapsed / 0.52), (elapsed >= 0.52 && elapsed < 0.76) ? 1 : 0);
+
+      if (isFireball && elapsed >= 0.12 && elapsed < FB_IMPACT) {
+        const fT = elapsed < 0.34 ? 0 : (elapsed - 0.34) / T_FB_AIR, grow = elapsed < 0.34 ? easeOutCubic((elapsed - 0.12)/0.22) : 1;
+        const pos3 = evalFireball(fT), gPos = project(pos3.x, pos3.y, 0.03), hR = clamp01(1 - (pos3.z - 0.3)/2.6), rG = (20 + hR*26)*grow;
+        const gg = ctx.createRadialGradient(gPos.x, gPos.y, 2, gPos.x, gPos.y, rG);
+        gg.addColorStop(0, `rgba(255,130,32,${(0.18+hR*0.34).toFixed(2)})`); gg.addColorStop(1, 'rgba(255,70,15,0)');
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(gPos.x, gPos.y, rG, 0, Math.PI*2); ctx.fill();
+      }
+      if (isFireball && elapsed >= FB_IMPACT && elapsed < FB_IMPACT + 1.15) {
+        const ea = (1 - clamp01((elapsed - FB_IMPACT - 0.12)/1.03))*0.78, pos = project(DEF_HOME.x, DEF_HOME.y, 0.03);
+        const gg = ctx.createRadialGradient(pos.x, pos.y, 3, pos.x, pos.y, 38);
+        gg.addColorStop(0, `rgba(255,185,72,${(ea*0.85).toFixed(2)})`); gg.addColorStop(0.55, `rgba(220,62,22,${(ea*0.55).toFixed(2)})`); gg.addColorStop(1, 'rgba(90,24,12,0)');
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(pos.x, pos.y, 38, 0, Math.PI*2); ctx.fill();
+      }
+
+      const cards = [
+        { vz: project(dX, dY, dZ).vz, fn: () => drawCard3D({ gx: dX, gy: dY, gz: dZ, pitchX: dPitch, yawZ: 0, art: '#334d63', atk: '2', hp: defHp, isEnemy: true, flash: dFlash, flashColor: isSalvo ? '255,214,132' : (isFireball ? '255,190,96' : '190,248,255') }) },
+        { vz: project(aX, aY, aZ).vz, fn: () => drawCard3D({ gx: aX, gy: aY, gz: aZ, pitchX: aPitch, yawZ: aYaw, art: isSalvo ? '#5c3c24' : (isFireball ? '#7a2618' : '#263f59'), atk: isFireball ? '6' : '8', hp: '6', isEnemy: false, flash: (!isSalvo && !isFireball && elapsed < 0.36) ? Math.sin((elapsed/0.36)*Math.PI)*0.35 : 0, flashColor: '140,240,255' }) }
+      ];
+      cards.sort((a, b) => b.vz - a.vz);
+      for (const c of cards) c.fn();
+
+      if (isFireball) {
+        if (elapsed >= 0.12 && elapsed < FB_IMPACT + 0.50) {
+          const fT = elapsed < 0.34 ? 0 : Math.min(1, (elapsed - 0.34) / T_FB_AIR), grow = elapsed < 0.34 ? easeOutCubic((elapsed - 0.12)/0.22) : 1;
+          if (elapsed >= 0.34) {
+            for (const tr of fbTrail) {
+              const tt = fT - tr.lag; if (tt < 0 || tt > 1) continue;
+              const fade = elapsed > FB_IMPACT ? Math.max(0, 1 - (elapsed - FB_IMPACT)/0.48) : 1, tp = evalFireball(tt), s2 = project(tp.x+tr.ox, tp.y+tr.oy, tp.z+tr.oz), age = tr.lag/0.42, a = (1-age)*0.88*fade;
+              if (a <= 0.03) continue;
+              const col = age<0.25?`rgba(255,214,84,${a.toFixed(2)})`:(age<0.58?`rgba(255,112,34,${a.toFixed(2)})`:`rgba(82,46,42,${(a*0.78).toFixed(2)})`);
+              pxRect(s2.x - tr.sz*0.5, s2.y - tr.sz*0.5, tr.sz, tr.sz, col);
+            }
+          }
+          if (elapsed < FB_IMPACT) {
+            const pos3 = evalFireball(fT), p2 = project(pos3.x, pos3.y, pos3.z), bR = (15 + pos3.z * 1.2) * grow;
+            const halo = ctx.createRadialGradient(p2.x, p2.y, bR*0.3, p2.x, p2.y, bR*1.65);
+            halo.addColorStop(0, 'rgba(255,160,44,0.55)'); halo.addColorStop(1, 'rgba(255,70,15,0)');
+            ctx.fillStyle = halo; ctx.beginPath(); ctx.arc(p2.x, p2.y, bR*1.65, 0, Math.PI*2); ctx.fill();
+            for (const lb of fbLobes) { const ang = lb.a + elapsed*lb.spd; pxRect(p2.x + Math.cos(ang)*bR*lb.r - lb.sz*0.5, p2.y + Math.sin(ang)*bR*lb.r - lb.sz*0.5, lb.sz, lb.sz, '#e3491e'); }
+            pxRect(p2.x-bR*0.82, p2.y-bR*0.82, bR*1.64, bR*1.64, '#ff7a22'); pxRect(p2.x-bR*0.62, p2.y-bR*0.62, bR*1.24, bR*1.24, '#ffc640'); pxRect(p2.x-bR*0.34, p2.y-bR*0.34, bR*0.68, bR*0.68, '#fffbe0');
+          }
+        }
+        if (elapsed >= FB_IMPACT && elapsed < FB_IMPACT + 1.06) {
+          const ip = (elapsed - FB_IMPACT) / 1.06, ia = 1 - ip, tPos = project(DEF_HOME.x, DEF_HOME.y, 0.28), r1 = 12 + easeOutCubic(ip) * 56;
+          drawPoly([{x:tPos.x,y:tPos.y-r1*0.62},{x:tPos.x+r1,y:tPos.y},{x:tPos.x,y:tPos.y+r1*0.62},{x:tPos.x-r1,y:tPos.y}], `rgba(255,118,34,${(ia*0.34).toFixed(2)})`, `rgba(255,232,148,${ia.toFixed(2)})`, 2.0);
+          if (ip > 0.12) { const u2 = clamp01((ip-0.12)/0.88), r2 = 14 + easeOutCubic(u2)*74; drawPoly([{x:tPos.x,y:tPos.y-r2*0.62},{x:tPos.x+r2,y:tPos.y},{x:tPos.x,y:tPos.y+r2*0.62},{x:tPos.x-r2,y:tPos.y}], null, `rgba(255,152,54,${((1-u2)*0.85).toFixed(2)})`, 1.6); }
+          if (ip < 0.65) { const bp = ip/0.65, ba = 1-bp, rise = easeOutCubic(bp)*30, rad = (20+easeOutCubic(bp)*18)*(1-bp*0.25); pxRect(tPos.x-rad*0.9,tPos.y-rise-rad*0.65,rad*1.8,rad*1.3,`rgba(232,72,26,${(ba*0.82).toFixed(2)})`); pxRect(tPos.x-rad*0.6,tPos.y-rise-rad*0.45,rad*1.2,rad*0.9,`rgba(255,196,60,${(ba*0.90).toFixed(2)})`); pxRect(tPos.x-rad*0.3,tPos.y-rise-rad*0.25,rad*0.6,rad*0.5,`rgba(255,252,224,${ba.toFixed(2)})`); }
+          for (const sp of sparks) { const p3 = project(DEF_HOME.x+Math.cos(sp.a)*ip*1.75*sp.spd, DEF_HOME.y+Math.sin(sp.a)*ip*1.75*sp.spd, 0.28+ip*1.25*sp.vz-ip*ip*0.72); pxRect(p3.x, p3.y, sp.sz+1, sp.sz+1, `rgba(255,${Math.round(220-ip*155)},48,${ia.toFixed(2)})`); }
+          drawFloatingDmg(DEF_HOME.x, DEF_HOME.y, 0.56, '-6', '#ff8c3a', ip, true);
+        }
+      } else if (isSalvo) {
+        for (let idx = 0; idx < MISSILES.length; idx++) {
+          const m = MISSILES[idx], t0 = 0.34 + m.delay, local = (elapsed - t0) / m.dur;
+          if (local > 0 && local < 1.45) {
+            const headT = Math.min(1, local), tailT = Math.max(0, local - 0.52), steps = 14;
+            for (let s = 0; s < steps; s++) {
+              const f0 = tailT + ((headT-tailT)*s)/steps, f1 = tailT + ((headT-tailT)*(s+1))/steps; if (f1 <= f0) continue;
+              const pA = evalMissile(m, ATK_HOME.x, ATK_HOME.y, 0.78, f0), pB = evalMissile(m, ATK_HOME.x, ATK_HOME.y, 0.78, f1);
+              const sA = project(pA.x, pA.y, pA.z), sB = project(pB.x, pB.y, pB.z);
+              const segA = ((s+1)/steps)*(local>1?Math.max(0,1-(local-1)/0.45):1);
+              ctx.strokeStyle = `rgba(210,218,228,${(segA*0.45).toFixed(2)})`; ctx.lineWidth = s > steps - 4 ? 2.6 : 1.8;
+              ctx.beginPath(); ctx.moveTo(sA.x, sA.y); ctx.lineTo(sB.x, sB.y); ctx.stroke();
+              if (s >= steps - 4 && local <= 1) { ctx.strokeStyle = `rgba(255,198,78,${(segA*0.92).toFixed(2)})`; ctx.lineWidth = 1.8; ctx.stroke(); }
+            }
+            if (local <= 1) { const pos = evalMissile(m, ATK_HOME.x, ATK_HOME.y, 0.78, local), p2 = project(pos.x, pos.y, pos.z); pxRect(p2.x-2.5, p2.y-2.5, 5, 5, '#ffae38'); pxRect(p2.x-1, p2.y-1, 2, 2, '#fff'); }
+          }
+          const ht = t0 + m.dur;
+          if (elapsed >= ht && elapsed < ht + 0.30) {
+            const ep = (elapsed - ht)/0.30, ea = 1 - ep, hp = project(DEF_HOME.x+m.hitOffX, DEF_HOME.y+m.hitOffY, 0.26), r = 5 + easeOutCubic(ep)*16;
+            drawPoly([{x:hp.x,y:hp.y-r*0.65},{x:hp.x+r,y:hp.y},{x:hp.x,y:hp.y+r*0.65},{x:hp.x-r,y:hp.y}], `rgba(255,152,48,${(ea*0.40).toFixed(2)})`, `rgba(255,240,180,${ea.toFixed(2)})`, 1.3);
+          }
+        }
+        if (elapsed >= 1.12 && elapsed < 2.20) drawFloatingDmg(DEF_HOME.x, DEF_HOME.y, 0.52, '-8', '#ff7b47', (elapsed - 1.12)/1.08, true);
+      } else {
+        // True 3D vertical orbital laser column aligned to target world Z axis!
+        const tBot = project(DEF_HOME.x, DEF_HOME.y, 0.24), tSky = project(DEF_HOME.x, DEF_HOME.y, 6.2);
+        const aBot = project(aX, aY, aZ + 0.08), aSky = project(aX, aY, 6.2);
+        if (elapsed < 0.66) {
+          ctx.strokeStyle = `rgba(110,238,255,${(Math.sin((elapsed/0.66)*Math.PI)*0.55).toFixed(2)})`; ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(aBot.x, aBot.y); ctx.lineTo(aSky.x, aSky.y); ctx.stroke();
+        }
+        if (elapsed >= 0.10 && elapsed < 0.74) {
+          const p = clamp01((elapsed - 0.10)/0.42), focus = elapsed >= 0.52 ? (elapsed - 0.52)/0.22 : 0;
+          const eP = project(DEF_HOME.x, DEF_HOME.y, 6.2 - 5.96 * easeOutCubic(p));
+          ctx.strokeStyle = focus > 0 ? `rgba(220,252,255,${(0.55+focus*0.45).toFixed(2)})` : 'rgba(92,232,255,0.48)';
+          ctx.lineWidth = focus > 0 ? (1.4 + focus*1.6) : 1.2;
+          ctx.beginPath(); ctx.moveTo(tSky.x, tSky.y); ctx.lineTo(eP.x, eP.y); ctx.stroke();
+          if (focus > 0) { ctx.fillStyle = `rgba(255,255,255,${(focus*0.9).toFixed(2)})`; ctx.beginPath(); ctx.arc(tBot.x, tBot.y, 3 + focus*6, 0, Math.PI*2); ctx.fill(); }
+        }
+        if (elapsed >= 0.74 && elapsed < 1.52) {
+          const u = (elapsed - 0.74)/0.78, drop = clamp01(u/0.08), env = u < 0.68 ? 1 : Math.max(0, 1-(u-0.68)/0.32), bW = 28 * env * (1 + Math.sin(elapsed*85)*0.08);
+          const eP = project(DEF_HOME.x, DEF_HOME.y, 6.2 - 5.96 * drop);
+          ctx.lineCap = 'butt';
+          ctx.strokeStyle = `rgba(54,196,255,${(env*0.34).toFixed(2)})`; ctx.lineWidth = bW * 1.4; ctx.beginPath(); ctx.moveTo(tSky.x, tSky.y); ctx.lineTo(eP.x, eP.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(130,244,255,${(env*0.78).toFixed(2)})`; ctx.lineWidth = bW * 0.8; ctx.stroke();
+          ctx.strokeStyle = `rgba(255,255,255,${env.toFixed(2)})`; ctx.lineWidth = Math.max(2, bW * 0.34); ctx.stroke();
+          if (env > 0.2) {
+            for (let k = 0; k < 3; k++) {
+              const rz = 5.4 * (1 - ((elapsed * 2.6 + k * 0.33) % 1)) + 0.3;
+              const ringPts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(DEF_HOME.x + Math.cos(ang)*0.48*env, DEF_HOME.y + Math.sin(ang)*0.48*env, rz); });
+              drawPoly(ringPts, null, `rgba(215,252,255,${(env*0.85).toFixed(2)})`, 1.5);
+            }
+          }
+        }
+        if (elapsed >= 0.76 && elapsed < 1.86) {
+          const ip = (elapsed - 0.76)/1.10, ia = 1 - ip, r1 = 10 + easeOutCubic(ip)*52;
+          drawPoly([{x:tBot.x,y:tBot.y-r1*0.62},{x:tBot.x+r1,y:tBot.y},{x:tBot.x,y:tBot.y+r1*0.62},{x:tBot.x-r1,y:tBot.y}], `rgba(88,224,255,${(ia*0.22).toFixed(2)})`, `rgba(204,252,255,${ia.toFixed(2)})`, 1.9);
+          for (const sp of sparks) { const p3 = project(DEF_HOME.x+Math.cos(sp.a)*ip*1.65*sp.spd, DEF_HOME.y+Math.sin(sp.a)*ip*1.65*sp.spd, 0.24+ip*1.10*sp.vz-ip*ip*0.55); pxRect(p3.x, p3.y, sp.sz, sp.sz, `rgba(170,246,255,${ia.toFixed(2)})`); }
+          drawFloatingDmg(DEF_HOME.x, DEF_HOME.y, 0.56, '-8', '#78f2ff', ip, true);
+        }
+      }
+
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      requestAnimationFrame(render);
+    }
+
+    function updateButtons() {
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+      hudTag.textContent = mode === 'salvo' ? '全弹发射：8 枚弹头走独立 3D 三次贝塞尔曲线急弯齐聚轰击'
+        : (mode === 'fireball' ? '巨大火球抛射：受重力 g 控制的高抛抛物线 + 地面动态火光 + 双环爆裂'
+        : '天基激光打击：双环锁定 + 垂直通天 3D 主光柱 + 灼热余烬环');
+    }
+    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateButtons(); }));
+    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateButtons(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateButtons(); });
+    updateButtons();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 全量动效单级 3D 检阅台</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #0e1318; color: #eef2f6;
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: flex; width: 100vw; height: 100vh; overflow: hidden;
+    }
+    .sidebar {
+      width: 264px; flex-shrink: 0; height: 100vh;
+      display: flex; flex-direction: column;
+      background: #131920; border-right: 1px solid #26313d;
+    }
+    .side-head {
+      padding: 10px 12px 8px; border-bottom: 1px solid #242f3a;
+    }
+    .side-head h1 {
+      margin: 0; font-size: 14px; font-weight: 700; color: #f5df9e; letter-spacing: 0.3px;
+    }
+    .side-head .meta {
+      margin-top: 2px; font-size: 11px; color: #8798aa;
+    }
+    .search-wrap {
+      padding: 7px 10px; border-bottom: 1px solid #212b35;
+    }
+    .search-input {
+      width: 100%; background: #1a222b; color: #eef2f6;
+      border: 1px solid #303d4b; border-radius: 5px;
+      padding: 5px 8px; font-size: 12px; outline: none;
+    }
+    .search-input:focus { border-color: #d4a64a; }
+    .list {
+      flex: 1; overflow-y: auto; padding: 6px 8px 16px;
+    }
+    .list::-webkit-scrollbar { width: 6px; }
+    .list::-webkit-scrollbar-thumb { background: #2c3845; border-radius: 3px; }
+    .group-title {
+      margin: 10px 4px 4px; font-size: 11px; font-weight: 700;
+      color: #8ea2b5; letter-spacing: 0.4px;
+      display: flex; justify-content: space-between;
+    }
+    .group-title:first-child { margin-top: 2px; }
+    .item {
+      width: 100%; text-align: left;
+      display: flex; align-items: center; gap: 7px;
+      padding: 6px 8px; margin-bottom: 2px;
+      border: 1px solid transparent; border-radius: 6px;
+      background: transparent; color: #c9d4df;
+      font-size: 12px; cursor: pointer; transition: all 0.1s;
+    }
+    .item:hover { background: #1b242d; border-color: #31404f; color: #ffffff; }
+    .item.active {
+      background: #d4a64a; color: #12161c; border-color: #f4d88c; font-weight: 700;
+    }
+    .item .idx {
+      font-family: monospace; font-size: 11px; opacity: 0.72; min-width: 20px;
+    }
+    .item.active .idx { opacity: 0.9; }
+
+    .main {
+      flex: 1; min-width: 0; height: 100vh;
+      display: flex; flex-direction: column;
+      background: #0e1318;
+    }
+    .topbar {
+      flex-shrink: 0;
+      padding: 7px 14px;
+      background: #151c24; border-bottom: 1px solid #26313d;
+      display: flex; flex-direction: column; gap: 6px;
+    }
+    .top-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .cur-info {
+      display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1;
+    }
+    .cur-title {
+      font-size: 14px; font-weight: 700; color: #f6e1a4; white-space: nowrap;
+    }
+    .cur-note {
+      font-size: 12px; color: #96a7b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .controls {
+      display: flex; align-items: center; gap: 7px; flex-wrap: wrap; font-size: 12px;
+    }
+    .ctrl-sep { width: 1px; height: 16px; background: #2d3946; }
+    .btn {
+      background: #1e2731; color: #d3dde7; border: 1px solid #354454; border-radius: 5px;
+      padding: 3px 8px; font-size: 12px; cursor: pointer; white-space: nowrap;
+    }
+    .btn:hover { border-color: #d4a64a; color: #fff; }
+    .btn.active { background: #d4a64a; color: #12161c; border-color: #f4d88c; font-weight: 700; }
+    .btn.on { background: #2a3642; color: #f5e2ad; border-color: #d4a64a; }
+    .spd-grp { display: flex; gap: 3px; }
+    .spd-grp .btn { padding: 3px 6px; font-family: monospace; font-size: 11px; }
+    .slider-wrap {
+      display: flex; align-items: center; gap: 5px; color: #9ab0c4; font-size: 11px;
+      background: #1b232c; border: 1px solid #2b3744; border-radius: 5px; padding: 2px 7px;
+    }
+    .slider-wrap input { width: 72px; accent-color: #d4a64a; cursor: pointer; }
+    .mono-val { font-family: monospace; color: #f5df9e; min-width: 38px; text-align: right; }
+
+    /* Container-query exact 4:3 stage host */
+    .stage-host {
+      flex: 1; min-height: 0; min-width: 0; width: 100%;
+      display: grid; place-items: center;
+      padding: 10px;
+      background: radial-gradient(circle at 50% 45%, #172029 0%, #0d1217 100%);
+      container-type: size;
+    }
+    .stage-frame {
+      position: relative;
+      aspect-ratio: 4 / 3;
+      width: min(100cqw, calc(100cqh * 4 / 3));
+      height: min(100cqh, calc(100cqw * 3 / 4));
+      background: #14191f;
+      border: 1px solid #33414f;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    }
+    iframe#stage-iframe {
+      width: 100%; height: 100%; border: 0; display: block; background: #14191f;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="side-head">
+        <h1>Passwatch · 动效检阅台</h1>
+        <div class="meta">单级拆分 49 项 · 统一 4:3 · ↑↓ 切项</div>
+      </div>
+      <div class="search-wrap">
+        <input id="search" class="search-input" type="text" placeholder="筛选动画名称（如：冻结 / 龙息 / 穿刺）..." />
+      </div>
+      <nav id="list" class="list"></nav>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div class="top-row">
+          <div class="cur-info">
+            <span id="cur-title" class="cur-title">加载中...</span>
+            <span id="cur-note" class="cur-note"></span>
+          </div>
+          <div class="controls">
+            <button id="btn-replay" class="btn">▶ 重播</button>
+            <button id="btn-loop" class="btn on">⇄ 连播</button>
+            <div class="ctrl-sep"></div>
+            <div class="spd-grp">
+              <button class="btn spd-btn" data-spd="0.5">0.5×</button>
+              <button class="btn spd-btn active" data-spd="0.75">0.75×</button>
+              <button class="btn spd-btn" data-spd="1.0">1.0×</button>
+              <button class="btn spd-btn" data-spd="1.25">1.25×</button>
+            </div>
+            <div class="slider-wrap" title="物理重力加速度（抛翻 / 火球 / 崩碎碎片）">
+              <span>重力 g</span>
+              <input id="grav-slider" type="range" min="12" max="40" step="1" value="24" />
+              <span id="grav-val" class="mono-val">24</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="top-row">
+          <div class="controls">
+            <button id="btn-rot-l" class="btn" title="向左转动视角 (A)">↺ 左转</button>
+            <div class="slider-wrap" title="水平旋转视角（也可在画面内按住左键拖动或按 A/D）">
+              <span>水平旋转</span>
+              <input id="yaw-slider" type="range" min="-180" max="180" step="5" value="0" />
+              <span id="yaw-val" class="mono-val">0°</span>
+            </div>
+            <button id="btn-rot-r" class="btn" title="向右转动视角 (D)">↻ 右转</button>
+            <div class="ctrl-sep"></div>
+            <div class="slider-wrap" title="调整俯视角度（默认已提高 +8° 更俯视，也可按 W/S 或上下拖拽）">
+              <span>俯视增减</span>
+              <input id="pitch-slider" type="range" min="-30" max="35" step="2" value="0" />
+              <span id="pitch-val" class="mono-val">+0°</span>
+            </div>
+            <button class="btn cam-btn" data-cam="default">默认高俯视</button>
+            <button class="btn cam-btn" data-cam="low">贴地侧视</button>
+            <button class="btn cam-btn" data-cam="top">近垂直俯视</button>
+          </div>
+          <span style="font-size:11px; color:#7f93a8;">画布内拖拽自由旋转 · 滚轮缩放 · 键盘 A/D 旋转 · W/S 俯仰 · 空格重播</span>
+        </div>
+      </div>
+
+      <div class="stage-host">
+        <div class="stage-frame">
+          <iframe id="stage-iframe" title="Passwatch Unified 4:3 3D Stage"></iframe>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const GROUPS = [
+      {
+        title: '一 · 瞄准指示器（0.2.0）',
+        items: [
+          { name: '普攻瞄准 · 一体晶拱', src: 'previews/indicator_preview.html#embed=1&style=arch&mode=attack', note: '单一体挤压 3D Mesh + 尾淡头浓连续 Alpha 渐变（悬停指格、拖拽转视角）' },
+          { name: '普攻瞄准 · 一体光棱', src: 'previews/indicator_preview.html#embed=1&style=prism&mode=attack', note: '三角双斜面 + 贯通至尖端的中心亮脊' },
+          { name: '普攻瞄准 · 立体箭块', src: 'previews/indicator_preview.html#embed=1&style=blocks&mode=attack', note: '静态悬浮磨砂立体箭块，由尾至头渐显' },
+          { name: '穿刺双格瞄准', src: 'previews/indicator_preview.html#embed=1&style=arch&mode=pierce', note: '猩红主目标晶拱 + 暖金次级贯穿晶拱' },
+          { name: '前排拦截与金晶盾', src: 'previews/indicator_preview.html#embed=1&style=arch&mode=blocked', note: '红拱止步前排拦截者，立起垂直渐变金晶盾板' },
+          { name: '法术 / 技能指向光棱', src: 'previews/indicator_preview.html#embed=1&style=prism&mode=skill', note: '青金半透明渐变光棱指向目标格' },
+        ]
+      },
+      {
+        title: '二 · 卡牌进退场与生命周期',
+        items: [
+          { name: '手牌抽牌 · 自下而上晶化', src: 'previews/card_lifecycle_preview.html#embed=1&style=crystal&action=appear', note: '取消飞入动画：邻牌平滑让位 + 原地 0.62s 自下而上像素晶化合成' },
+          { name: '手牌弃置 · 自上而下瓦解', src: 'previews/card_lifecycle_preview.html#embed=1&style=crystal&action=disappear', note: '逆向自上而下晶化消散，邻牌平滑合拢' },
+          { name: '召唤落场 · 石砖托举升起', src: 'previews/card_lifecycle_preview.html#embed=1&style=stone&action=appear', note: '石砖托举由地面升起并伴随碎尘（适合建筑/召唤物）' },
+          { name: '退场收束 · 石砖沉降', src: 'previews/card_lifecycle_preview.html#embed=1&style=stone&action=disappear', note: '短暂震颤后垂直沉降回石砖底座' },
+          { name: '部署登场 · 物理拍落', src: 'previews/card_lifecycle_preview.html#embed=1&style=shatter&action=appear', note: '实体厚边牌高位倾角拍落定格与微弹' },
+          { name: '阵亡退场 · 6 片物理崩碎', src: 'previews/card_lifecycle_preview.html#embed=1&style=shatter&action=disappear', note: '受击掀翻并按重力 g 碎裂成 6 块厚黄铜边碎片' },
+          { name: '法术生成 · 金焰凝现', src: 'previews/card_lifecycle_preview.html#embed=1&style=ember&action=appear', note: '自下而上金焰锋面烧灼显现' },
+          { name: '法术消耗 · 金焰燃尽', src: 'previews/card_lifecycle_preview.html#embed=1&style=ember&action=disappear', note: '释放完毕后自下而上金焰燃尽退场' },
+        ]
+      },
+      {
+        title: '三 · 冻结与浮空圣盾',
+        items: [
+          { name: '冻结 · 8 边形双脊结冰', src: 'previews/freeze_preview.html#embed=1&action=freeze', note: '整体不规则切面冰块，自上而下 0.68s 冰霜切面扫过包裹牌面' },
+          { name: '解冻 · 闪电裂痕破冰', src: 'previews/freeze_preview.html#embed=1&action=unfreeze', note: '前 30% 沿双主冰脊劈出闪电裂纹，后 70% 炸成 16 片棱冰抛散' },
+          { name: '圣盾 · 切角竖盾展开', src: 'previews/divine_shield_preview.html#embed=1&shape=oct&action=apply', note: '单层半透明暖金切角竖盾浮空展开，向牌面投下柔和金影' },
+          { name: '圣盾 · 切角竖盾格挡碎裂', src: 'previews/divine_shield_preview.html#embed=1&shape=oct&action=break', note: '护板微沉吃住冲击闪白金裂纹，随后碎裂飞散（下方牌 0 伤）' },
+          { name: '圣盾 · 六角晶盾展开', src: 'previews/divine_shield_preview.html#embed=1&shape=hex&action=apply', note: '单层六角晶核盾徽护板浮空展开' },
+          { name: '圣盾 · 六角晶盾格挡碎裂', src: 'previews/divine_shield_preview.html#embed=1&shape=hex&action=break', note: '六角晶盾吸收伤害并裂成菱形暖金晶片' },
+        ]
+      },
+      {
+        title: '四 · 近战 / 远程 / 龙息打击',
+        items: [
+          { name: '近战 · 1–2 轻击', src: 'previews/melee_slam_preview.html#embed=1&mode=light', note: '轻抬转向 → 0.06s 短减速 → 迅捷轻碰 + 小火花，不拖节奏' },
+          { name: '近战 · 3–5 中击', src: 'previews/melee_slam_preview.html#embed=1&mode=medium', note: '升起顺滑转向斜向目标 → 0.11s 短蓄力 → 直砸定帧与受击回弹' },
+          { name: '近战 · 6+ 重击', src: 'previews/melee_slam_preview.html#embed=1&mode=heavy', note: '高抬锁定 → 0.17s 扎实蓄力 → 长定帧 + 双层冲击波 + 强震' },
+          { name: '近战 · 0 伤破盾', src: 'previews/melee_slam_preview.html#embed=1&mode=shield', note: '撞碎浮空单层金盾显示「格挡」，防守方 0 伤不退' },
+          { name: '远程 · 高能像素激光', src: 'previews/melee_slam_preview.html#embed=1&mode=ranged', note: '升起瞄准聚焦 → 射出三层像素激光束（外青晕/中电青/白芯）' },
+          { name: '龙息 · 3D 火焰锥流喷吐', src: 'previews/melee_slam_preview.html#embed=1&mode=dragon', note: '高抬微昂吸气 → 压低牌首喷出连绵 3D 火焰锥流与地面火光' },
+        ]
+      },
+      {
+        title: '五 · 法术实体牌 3D 飞行姿态',
+        items: [
+          { name: '法术牌 · 侧倾抛弧 + 亮牌悬停', src: 'previews/spell_card_flight_preview.html#embed=1&style=arc', note: '侧弯 3D 抛弧压弯飞行 → 回正亮牌悬停释能 → 晶焰消散（单击棋盘换目标）' },
+          { name: '法术牌 · 疾掠俯冲快释', src: 'previews/spell_card_flight_preview.html#embed=1&style=swoop', note: '大倾角低空切入目标正上方 → 干脆下压触发 → 顺惯性掠出' },
+          { name: '法术牌 · 凌空竖立展开', src: 'previews/spell_card_flight_preview.html#embed=1&style=ritual', note: '牌面竖起朝向镜头悬空吟唱释能（无目标法术 / 封言令）' },
+        ]
+      },
+      {
+        title: '六 · 法术弹道特效',
+        items: [
+          { name: '弹道 · 炽晶抛射（火球/飞石）', src: 'previews/spell_flight_preview.html#embed=1&spell=fire', note: '蓄力聚能 → 高抛物线变速甩射 + 地面伴影 → 十字爆裂（单击换目标）' },
+          { name: '弹道 · 极速冰枪（霜缚）', src: 'previews/spell_flight_preview.html#embed=1&spell=frost', note: '凝结棱冰矛 → 贴空疾射 + 冰晶棱尾 → 六芒寒星绽裂' },
+          { name: '弹道 · 贴地风弧（横风）', src: 'previews/spell_flight_preview.html#embed=1&spell=gale', note: '紧贴石砖掠过的半透明青白弯月风刃与卷尘' },
+          { name: '弹道 · 凌空盖印（封言令）', src: 'previews/spell_flight_preview.html#embed=1&spell=seal', note: '目标正上方凝结紫金符阵垂直压落锁死' },
+        ]
+      },
+      {
+        title: '七 · 重火力与轨道打击',
+        items: [
+          { name: '重火力 · 全弹发射（8 枚齐射）', src: 'previews/heavy_weapons_preview.html#embed=1&mode=salvo', note: '8 枚弹头左右错峰弹出走独立 3D 三次贝塞尔曲线齐聚连爆' },
+          { name: '重火力 · 天基轨道激光打击', src: 'previews/heavy_weapons_preview.html#embed=1&mode=orbital', note: '双层反向八角锁定环 + 垂直通天三层主光柱 + 灼热余烬环' },
+          { name: '重火力 · 巨大火球高抛', src: 'previews/heavy_weapons_preview.html#embed=1&mode=fireball', note: '高耸重力抛物线（地面实时投射动态火光）→ 坠砸双环爆裂' },
+        ]
+      },
+      {
+        title: '八 · 下方冲力抛翻模块',
+        items: [
+          { name: '抛翻 · 地爆直抛 360° 落地', src: 'previews/upward_launch_preview.html#embed=1&mode=eruption', note: '受重力 g 驱动：垂直掀飞空中真双面 360° 翻转 → 弹性微弹落尘' },
+          { name: '抛翻 · 冲击波斜抛翻滚', src: 'previews/upward_launch_preview.html#embed=1&mode=shockwave', note: '侧下方爆风斜向抛翻 360° → 砸地回弹归位' },
+          { name: '抛翻 · 砸地崩碎模块化缝合', src: 'previews/upward_launch_preview.html#embed=1&mode=shatter', note: '下方抛翻在砸地瞬间无缝衔接 6 块厚边碎片崩碎' },
+        ]
+      },
+      {
+        title: '九 · 核心词条特效',
+        items: [
+          { name: '词条 · 吸血回流', src: 'previews/keywords_vfx_preview.html#embed=1&mode=lifesteal', note: '命中后 7 缕绯红-亮金 3D 弧流飞回施法者 → 翠金回复环 +3' },
+          { name: '词条 · 复生全息重构', src: 'previews/keywords_vfx_preview.html#embed=1&mode=reborn', note: '6 片重力崩碎 → 八角青金矩阵 → 残片倒流并自下而上全息扫描重构' },
+          { name: '词条 · 剧毒即死', src: 'previews/keywords_vfx_preview.html#embed=1&mode=poison', note: '1 伤毒斩溅射 → 三道酸绿锯齿毒脉爬满牌面 → 灰绿像素晶蚀瓦解' },
+          { name: '词条 · 沉默 / 封言令', src: 'previews/keywords_vfx_preview.html#embed=1&mode=silence', note: '三道交错青蓝棱镜封条压落 → 护盾与增益断电剥离恢复白板' },
+        ]
+      },
+      {
+        title: '十 · 战场专属机制',
+        items: [
+          { name: '机制 · 时间锁推进（1/3→3/3）', src: 'previews/field_mechanics_preview.html#embed=1&mode=tick', note: '3D 双层机械青金刻度环清脆顿转 120° 锁入卡槽（单击逐格推进）' },
+          { name: '机制 · 时间锁满格晶化产牌', src: 'previews/field_mechanics_preview.html#embed=1&mode=unlock', note: '第 3 段闭合后双环共振升起光柱，目标格自下而上像素晶化产牌' },
+          { name: '机制 · 秘密 / 陷阱 3D 反制', src: 'previews/field_mechanics_preview.html#embed=1&mode=trap', note: '八角铜金暗槽 3D 真双面翻起亮牌悬停 → 猩红反制冲击波击退打断 → 金焰燃尽' },
+        ]
+      },
+      {
+        title: '十一 · 战术穿刺 / 军旗 / 终局',
+        items: [
+          { name: '战术 · 长枪穿刺双格', src: 'previews/tactical_combat_preview.html#embed=1&mode=pierce', note: '猩红主光矛击中前排定帧（-4），错峰 0.05s 暖金贯通次级后排（-2）' },
+          { name: '战术 · 军旗光环增幅', src: 'previews/tactical_combat_preview.html#embed=1&mode=banner', note: '石砖托举立起 3D 军旗 → 暖金八角光环扩散 → 战术光丝连结友军 +1/+1' },
+          { name: '终局 · 主将 10 片慢动作崩碎', src: 'previews/tactical_combat_preview.html#embed=1&mode=lethal', note: '0.14s 重定帧 + 暗角聚焦 → 金红裂纹蔓延 → 10 片厚边慢动作崩碎与金色终局光柱' },
+        ]
+      }
+    ];
+
+    const flatItems = [];
+    let counter = 1;
+    for (const g of GROUPS) {
+      for (const it of g.items) {
+        it.index = counter++;
+        it.group = g.title;
+        flatItems.push(it);
+      }
+    }
+
+    const listEl = document.getElementById('list');
+    const searchEl = document.getElementById('search');
+    const iframe = document.getElementById('stage-iframe');
+    const curTitle = document.getElementById('cur-title');
+    const curNote = document.getElementById('cur-note');
+    const btnReplay = document.getElementById('btn-replay');
+    const btnLoop = document.getElementById('btn-loop');
+    const gravSlider = document.getElementById('grav-slider');
+    const gravVal = document.getElementById('grav-val');
+    const yawSlider = document.getElementById('yaw-slider');
+    const yawVal = document.getElementById('yaw-val');
+    const pitchSlider = document.getElementById('pitch-slider');
+    const pitchVal = document.getElementById('pitch-val');
+    const spdBtns = document.querySelectorAll('.spd-btn');
+    const camBtns = document.querySelectorAll('.cam-btn');
+
+    let activeIdx = 0;
+    let timeScale = 0.75;
+    let gravity = 24;
+    let autoLoop = true;
+    let dYawDeg = 0;
+    let dPitchDeg = 0;
+
+    function syncTune() {
+      try {
+        iframe.contentWindow.postMessage({ type: 'passwatch-tune', timeScale, gravity, autoLoop }, '*');
+      } catch (_) {}
+    }
+
+    function syncCameraOffset() {
+      yawSlider.value = String(Math.max(-180, Math.min(180, dYawDeg)));
+      yawVal.textContent = `${dYawDeg >= 0 ? '+' : ''}${dYawDeg}°`;
+      pitchSlider.value = String(Math.max(-30, Math.min(35, dPitchDeg)));
+      pitchVal.textContent = `${dPitchDeg >= 0 ? '+' : ''}${dPitchDeg}°`;
+      try {
+        iframe.contentWindow.postMessage({ type: 'passwatch-cam-offset', dYawDeg, dPitchDeg }, '*');
+      } catch (_) {}
+    }
+
+    function sendCmd(cmd, payload) {
+      try {
+        iframe.contentWindow.postMessage(Object.assign({ type: 'passwatch-cmd', cmd }, payload || {}), '*');
+      } catch (_) {}
+    }
+
+    function buildList(filterText = '') {
+      const q = filterText.trim().toLowerCase();
+      listEl.innerHTML = '';
+      for (const g of GROUPS) {
+        const matched = g.items.filter(it => !q || it.name.toLowerCase().includes(q) || it.note.toLowerCase().includes(q) || g.title.toLowerCase().includes(q));
+        if (!matched.length) continue;
+        const gt = document.createElement('div');
+        gt.className = 'group-title';
+        gt.innerHTML = `<span>${g.title}</span><span>${matched.length}</span>`;
+        listEl.appendChild(gt);
+
+        for (const it of matched) {
+          const btn = document.createElement('button');
+          btn.className = 'item' + (flatItems[activeIdx] === it ? ' active' : '');
+          btn.dataset.flat = flatItems.indexOf(it);
+          const num = String(it.index).padStart(2, '0');
+          btn.innerHTML = `<span class="idx">${num}</span><span>${it.name}</span>`;
+          btn.addEventListener('click', () => selectItem(flatItems.indexOf(it)));
+          listEl.appendChild(btn);
+        }
+      }
+    }
+
+    function selectItem(idx) {
+      activeIdx = Math.max(0, Math.min(flatItems.length - 1, idx));
+      const it = flatItems[activeIdx];
+      const num = String(it.index).padStart(2, '0');
+      curTitle.textContent = `#${num} · ${it.name}`;
+      curNote.textContent = it.note;
+
+      const sep = it.src.includes('#') ? '&' : '#';
+      const targetUrl = `${it.src}${sep}speed=${timeScale}&g=${gravity}&loop=${autoLoop ? 1 : 0}&dyaw=${dYawDeg}&dpitch=${dPitchDeg}`;
+      if (iframe.getAttribute('data-base') === it.src.split('#')[0]) {
+        iframe.src = 'about:blank';
+        setTimeout(() => { iframe.src = targetUrl; }, 10);
+      } else {
+        iframe.src = targetUrl;
+      }
+      iframe.setAttribute('data-base', it.src.split('#')[0]);
+
+      document.querySelectorAll('.item').forEach(el => {
+        el.classList.toggle('active', parseInt(el.dataset.flat, 10) === activeIdx);
+      });
+      const activeBtn = listEl.querySelector('.item.active');
+      if (activeBtn) activeBtn.scrollIntoView({ block: 'nearest' });
+    }
+
+    iframe.addEventListener('load', () => {
+      if (iframe.src && iframe.src !== 'about:blank') {
+        syncTune();
+        syncCameraOffset();
+      }
+    });
+
+    window.addEventListener('message', (e) => {
+      const d = e.data;
+      if (d && d.type === 'passwatch-cam-report') {
+        if (typeof d.dYawDeg === 'number') {
+          let wrapped = ((d.dYawDeg + 180) % 360 + 360) % 360 - 180;
+          dYawDeg = Math.round(wrapped);
+          yawSlider.value = String(dYawDeg);
+          yawVal.textContent = `${dYawDeg >= 0 ? '+' : ''}${dYawDeg}°`;
+        }
+        if (typeof d.dPitchDeg === 'number') {
+          dPitchDeg = Math.max(-30, Math.min(35, Math.round(d.dPitchDeg)));
+          pitchSlider.value = String(dPitchDeg);
+          pitchVal.textContent = `${dPitchDeg >= 0 ? '+' : ''}${dPitchDeg}°`;
+        }
+      }
+    });
+
+    searchEl.addEventListener('input', () => buildList(searchEl.value));
+    btnReplay.addEventListener('click', () => sendCmd('replay'));
+    btnLoop.addEventListener('click', () => {
+      autoLoop = !autoLoop;
+      btnLoop.classList.toggle('on', autoLoop);
+      syncTune();
+    });
+    camBtns.forEach(b => b.addEventListener('click', () => {
+      if (b.dataset.cam === 'default') { dYawDeg = 0; dPitchDeg = 0; syncCameraOffset(); }
+      sendCmd('cam', { preset: b.dataset.cam });
+    }));
+    spdBtns.forEach(b => b.addEventListener('click', () => {
+      timeScale = parseFloat(b.dataset.spd);
+      spdBtns.forEach(x => x.classList.toggle('active', x === b));
+      syncTune();
+    }));
+    gravSlider.addEventListener('input', () => {
+      gravity = parseFloat(gravSlider.value);
+      gravVal.textContent = `${gravity}`;
+      syncTune();
+    });
+    yawSlider.addEventListener('input', () => {
+      dYawDeg = parseInt(yawSlider.value, 10) || 0;
+      syncCameraOffset();
+    });
+    pitchSlider.addEventListener('input', () => {
+      dPitchDeg = parseInt(pitchSlider.value, 10) || 0;
+      syncCameraOffset();
+    });
+    document.getElementById('btn-rot-l').addEventListener('click', () => {
+      dYawDeg = ((dYawDeg - 15 + 180) % 360 + 360) % 360 - 180;
+      syncCameraOffset();
+    });
+    document.getElementById('btn-rot-r').addEventListener('click', () => {
+      dYawDeg = ((dYawDeg + 15 + 180) % 360 + 360) % 360 - 180;
+      syncCameraOffset();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement === searchEl) return;
+      const k = e.key.toLowerCase();
+      if (e.key === 'ArrowDown') { e.preventDefault(); selectItem((activeIdx + 1) % flatItems.length); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); selectItem((activeIdx - 1 + flatItems.length) % flatItems.length); }
+      else if (e.key === ' ') { e.preventDefault(); sendCmd('replay'); }
+      else if (k === 'a') { dYawDeg = ((dYawDeg - 12 + 180) % 360 + 360) % 360 - 180; syncCameraOffset(); }
+      else if (k === 'd') { dYawDeg = ((dYawDeg + 12 + 180) % 360 + 360) % 360 - 180; syncCameraOffset(); }
+      else if (k === 'w') { dPitchDeg = Math.min(35, dPitchDeg + 5); syncCameraOffset(); }
+      else if (k === 's') { dPitchDeg = Math.max(-30, dPitchDeg - 5); syncCameraOffset(); }
+    });
+
+    buildList();
+    selectItem(0);
+  </script>
+</body>
+</html>

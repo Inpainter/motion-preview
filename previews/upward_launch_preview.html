@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 下方冲力抛翻 3D 预览</title>
+  <script src="stage_runtime.js"></script>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <button data-mode="eruption" class="mode-btn">💥 地爆直抛 360°</button>
+        <button data-mode="shockwave" class="mode-btn">🌊 冲击波斜抛</button>
+        <button data-mode="shatter" class="mode-btn">💀 抛翻 + 砸地崩碎</button>
+      </div>
+      <div class="pw-grp">
+        <button id="btn-play">▶ 重播</button>
+        <button id="btn-loop" class="on">⇄ 连播</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">LAUNCH</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const phaseTag = document.getElementById('phase-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    let simTime = 0, lastNow = performance.now();
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => updateButtons(),
+      onReplay: () => { simTime = 0; },
+      onCam: (preset) => cam.setPreset(preset)
+    });
+
+    let mode = host.params.mode || 'eruption';
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: -0.28, pitch: 0.56, dist: 5.8, targetZ: 0.65, fovScale: 1.42, centerY: 0.60,
+      onClick: () => { simTime = 0; }
+    });
+
+    const dust = Array.from({ length: 18 }, (_, i) => ({ a: (i / 18) * Math.PI * 2 + (i % 3) * 0.12, spd: 0.65 + (i % 5) * 0.22, vz: 0.4 + (i % 4) * 0.28, sz: (i % 3 === 0) ? 3.5 : 2.5 }));
+    const shards = [
+      { vx: -1.4, vy: -0.8, vz0: 5.2, w: 0.34, h: 0.36, c: '#c79b44' },
+      { vx:  1.3, vy: -0.9, vz0: 5.8, w: 0.30, h: 0.34, c: '#334d63' },
+      { vx: -1.6, vy:  0.7, vz0: 4.6, w: 0.32, h: 0.30, c: '#334d63' },
+      { vx:  1.5, vy:  0.8, vz0: 6.2, w: 0.36, h: 0.32, c: '#c79b44' },
+      { vx: -0.4, vy:  1.5, vz0: 6.5, w: 0.28, h: 0.30, c: '#8c692b' },
+      { vx:  0.5, vy: -1.4, vz0: 5.0, w: 0.28, h: 0.28, c: '#4b6882' },
+    ];
+
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function clamp01(x) { return clamp(x, 0, 1); }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function project(gx, gy, gz = 0) { return cam.project(gx, gy, gz); }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+
+    function drawBoard() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#202b32'); bg.addColorStop(1, '#364a3e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      drawPoly([project(-2.5,-2.3,-0.08), project(2.5,-2.3,-0.08), project(2.5,2.3,-0.08), project(-2.5,2.3,-0.08)], '#c6bc9f', '#8e846c');
+      const tiles = [];
+      for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++) { const cx = c * 1.18, cy = r * 1.32; tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz }); }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.55, hh = 0.62;
+        drawPoly([project(tl.cx-hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy+hh,0), project(tl.cx-hw,tl.cy+hh,0)], (tl.r + tl.c) % 2 === 0 ? '#3f4c58' : '#3a4652', '#29323b');
+      }
+    }
+
+    function drawFlippableCard3D(opts) {
+      const { gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0, art = '#334d63', atk = '3', hp = '5', flash = 0 } = opts;
+      const hw = 0.46, hh = 0.56, ht = 0.068;
+      const cx = Math.cos(pitchX), sx = Math.sin(pitchX), cy = Math.cos(rollY), sy = Math.sin(rollY), cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      const rot = (lx, ly, lz) => {
+        const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
+        const x2 = lx * cy + z1 * sy, z2 = -lx * sy + z1 * cy;
+        return { x: x2 * cz - y1 * sz, y: x2 * sz + y1 * cz, z: z2 };
+      };
+      const wpt = (lx, ly, lz) => { const r = rot(lx, ly, lz); return { x: gx + r.x, y: gy + r.y, z: Math.max(0.02, gz + r.z) }; };
+      const pt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
+
+      const shAlpha = clamp01(0.44 - (gz - 0.14) * 0.14), shScale = Math.max(0.55, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      drawPoly([project(gx-hw*shScale,gy-hh*shScale,0.02), project(gx+hw*shScale,gy-hh*shScale,0.02), project(gx+hw*shScale,gy+hh*shScale,0.02), project(gx-hw*shScale,gy+hh*shScale,0.02)], `rgba(10,14,20,${shAlpha.toFixed(2)})`, null);
+
+      const faces = [
+        { name: 'sideB', n: [0,-1,0], v: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#7c5a26' },
+        { name: 'sideT', n: [0, 1,0], v: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#5b411b' },
+        { name: 'sideR', n: [1, 0,0], v: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#694b1f' },
+        { name: 'sideL', n: [-1,0,0], v: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#8d682d' },
+        { name: 'back',  n: [0, 0,-1], v: [[-hw,hh,-ht],[hw,hh,-ht],[hw,-hh,-ht],[-hw,-hh,-ht]], col: '#9e7833' },
+        { name: 'front', n: [0, 0, 1], v: [[-hw,-hh,ht],[hw,-hh,ht],[hw,hh,ht],[-hw,hh,ht]], col: '#c79b44' },
+      ];
+      const visible = [];
+      for (const f of faces) {
+        const wn = rot(f.n[0], f.n[1], f.n[2]), ws = f.v.map(q => wpt(q[0], q[1], q[2]));
+        const mc = { x:(ws[0].x+ws[1].x+ws[2].x+ws[3].x)*0.25, y:(ws[0].y+ws[1].y+ws[2].y+ws[3].y)*0.25, z:(ws[0].z+ws[1].z+ws[2].z+ws[3].z)*0.25 };
+        const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
+        const dot = wn.x*toCam.x + wn.y*toCam.y + wn.z*toCam.z;
+        if (dot <= 0) continue;
+        const pts = ws.map(w => project(w.x, w.y, w.z));
+        visible.push({ f, pts, dot: dot / (Math.hypot(toCam.x, toCam.y, toCam.z) || 1), vz: (pts[0].vz+pts[1].vz+pts[2].vz+pts[3].vz)*0.25 });
+      }
+      visible.sort((a, b) => b.vz - a.vz);
+
+      for (const item of visible) {
+        if (item.f.name === 'front') {
+          drawPoly(item.pts, '#c79b44', '#f7df94', 1.4);
+          drawPoly([pt(-hw*0.8,-hh*0.82,ht+0.01), pt(hw*0.8,-hh*0.82,ht+0.01), pt(hw*0.8,hh*0.82,ht+0.01), pt(-hw*0.8,hh*0.82,ht+0.01)], art, '#5c431d', 1);
+          const gem = pt(0, hh * 0.88, ht + 0.02); pxRect(gem.x-2, gem.y-1.5, 4, 3, '#ef5b5b');
+          if (item.dot > 0.25) {
+            const bl = pt(-hw*0.68,-hh*0.68,ht+0.02), br = pt(hw*0.68,-hh*0.68,ht+0.02);
+            pxRect(bl.x-5, bl.y-5, 10, 10, '#cf7e22'); pxRect(br.x-5, br.y-5, 10, 10, '#bf373f');
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5)); ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
+          }
+          if (flash > 0.01) drawPoly(item.pts, `rgba(255,244,210,${(flash*0.85).toFixed(2)})`, null);
+        } else if (item.f.name === 'back') {
+          drawPoly(item.pts, '#9e7833', '#dfbe74', 1.3);
+          drawPoly([pt(-hw*0.8,-hh*0.82,-ht-0.01), pt(hw*0.8,-hh*0.82,-ht-0.01), pt(hw*0.8,hh*0.82,-ht-0.01), pt(-hw*0.8,hh*0.82,-ht-0.01)], '#26303a', '#6e5224', 1);
+          drawPoly([pt(0,-hh*0.42,-ht-0.02), pt(hw*0.38,0,-ht-0.02), pt(0,hh*0.42,-ht-0.02), pt(-hw*0.38,0,-ht-0.02)], '#b88e3d', '#f4dc92', 1);
+          if (flash > 0.01) drawPoly(item.pts, `rgba(255,244,210,${(flash*0.85).toFixed(2)})`, null);
+        } else {
+          drawPoly(item.pts, item.f.col, '#473314', 0.9);
+        }
+      }
+    }
+
+    function drawGroundBlast(gx, gy, p, isShockwave) {
+      if (p < 0 || p > 1) return;
+      const a = 1 - p, rW = 0.28 + easeOutCubic(p) * (isShockwave ? 1.45 : 1.05);
+      const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
+      drawPoly(pts, `rgba(255,160,56,${(a*0.30).toFixed(2)})`, `rgba(255,232,165,${a.toFixed(2)})`, 1.9);
+      if (p < 0.45) {
+        const up = 1 - p / 0.45, p0 = project(gx, gy, 0.03), p1 = project(gx, gy, 0.03 + 1.05 * up);
+        ctx.strokeStyle = `rgba(255,210,110,${(up*0.58).toFixed(2)})`; ctx.lineWidth = 18 * up; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,255,235,${(up*0.88).toFixed(2)})`; ctx.lineWidth = 6 * up; ctx.stroke();
+      }
+      for (const d of dust) {
+        const p3 = project(gx + Math.cos(d.a)*p*1.15*d.spd, gy + Math.sin(d.a)*p*1.15*d.spd, 0.06 + p*1.45*d.vz - p*p*0.85);
+        pxRect(p3.x, p3.y, d.sz, d.sz, `rgba(255,${Math.round(215 - p*130)},85,${a.toFixed(2)})`);
+      }
+    }
+
+    function drawLandDust(gx, gy, p) {
+      if (p < 0 || p > 1) return;
+      const a = 1 - p, rW = 0.35 + easeOutCubic(p) * 0.78;
+      const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
+      drawPoly(pts, null, `rgba(222,214,194,${(a*0.82).toFixed(2)})`, 1.5);
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+      simTime += dt * host.timeScale;
+      const g = host.gravity;
+      const isShock = mode === 'shockwave', isShatter = mode === 'shatter';
+      const peakZ = isShock ? 1.85 : 2.05;
+      // Exact free-fall hang time from world gravity g: T_AIR = sqrt(8 * peakZ / g)
+      const T_DELAY = 0.25;
+      const T_AIR = Math.sqrt((8 * peakZ) / g);
+      const bounceH = peakZ * 0.11; // restitution e ≈ 0.33 => e^2 ≈ 0.11
+      const T_BOUNCE = Math.sqrt((8 * bounceH) / g);
+      const T_SHATTER = 0.62;
+      const TOTAL = T_DELAY + T_AIR + (isShatter ? T_SHATTER : T_BOUNCE) + 0.78;
+      if (host.autoLoop && simTime > TOTAL) simTime = 0;
+
+      let gx = 0, gy = 0, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0, flash = 0;
+      let blastP = -1, landP = -1, shatterT = -1, shake = 0, cardVisible = true, hpText = '5';
+      const t = simTime - T_DELAY;
+
+      if (t < 0) {
+        phaseTag.textContent = `待触发 (g=${g})`;
+      } else if (t < T_AIR) {
+        const u = t / T_AIR;
+        blastP = clamp01(t / 0.48);
+        if (t < 0.16) shake = (1 - t / 0.16) * 4.5;
+        flash = Math.max(0, 1 - t / 0.22);
+        hpText = isShatter ? '0' : '2';
+        gz = 0.14 + peakZ * 4 * u * (1 - u);
+        if (isShock) { gx = Math.sin(u*Math.PI*0.85)*0.52; gy = Math.sin(u*Math.PI*0.85)*0.48; pitchX = u*Math.PI*2; rollY = Math.sin(u*Math.PI)*0.55; yawZ = Math.sin(u*Math.PI)*0.35; }
+        else if (isShatter) { pitchX = u*Math.PI*1.55; rollY = u*0.48; }
+        else { pitchX = u*Math.PI*2; rollY = Math.sin(u*Math.PI)*0.28; yawZ = Math.sin(u*Math.PI)*0.16; }
+        phaseTag.textContent = `空中翻转 ${T_AIR.toFixed(2)}s (g=${g})`;
+      } else if (isShatter) {
+        shatterT = t - T_AIR;
+        const u = clamp01(shatterT / T_SHATTER);
+        landP = clamp01(shatterT / 0.38);
+        if (u < 0.25) shake = (1 - u/0.25)*4.8;
+        cardVisible = false;
+        phaseTag.textContent = u < 1 ? '拼接死亡 · 砸地崩碎!' : '已崩碎';
+      } else {
+        const u = clamp01((t - T_AIR) / T_BOUNCE);
+        landP = clamp01((t - T_AIR) / 0.36); hpText = '2';
+        if (u < 0.35) shake = (1 - u/0.35)*2.4;
+        gz = 0.14 + bounceH * 4 * u * (1 - u);
+        if (isShock) { gx = Math.sin(0.85*Math.PI)*0.52*(1-easeOutCubic(u)); gy = Math.sin(0.85*Math.PI)*0.48*(1-easeOutCubic(u)); }
+        pitchX = Math.sin(u*Math.PI*2)*0.12*(1-u); rollY = Math.sin(u*Math.PI)*0.08*(1-u);
+        phaseTag.textContent = u < 1 ? '落地弹性微弹' : '落定';
+      }
+
+      cam.state.shakeX = shake * Math.sin(simTime * 130); cam.state.shakeY = shake * Math.cos(simTime * 155);
+      cam.update(); ctx.clearRect(0, 0, W, H);
+      drawBoard();
+      if (blastP >= 0) drawGroundBlast(isShock ? -0.45 : 0, isShock ? -0.45 : 0, blastP, isShock);
+      if (landP >= 0) drawLandDust(gx, gy, landP);
+      if (cardVisible) drawFlippableCard3D({ gx, gy, gz, pitchX, rollY, yawZ, art: '#334d63', atk: '3', hp: hpText, flash });
+
+      if (shatterT >= 0 && shatterT < T_SHATTER) {
+        const u = shatterT / T_SHATTER;
+        ctx.save(); ctx.globalAlpha = clamp01(1 - u);
+        for (const sh of shards) {
+          const p = project(sh.vx * shatterT * 0.85, sh.vy * shatterT * 0.85, Math.max(0.04, 0.18 + sh.vz0 * shatterT - 0.5 * g * shatterT * shatterT));
+          const pw = sh.w * p.s * 0.55, ph = sh.h * p.s * 0.55;
+          pxRect(p.x-pw/2, p.y-ph/2, pw, ph, sh.c);
+          ctx.strokeStyle = '#f2da92'; ctx.lineWidth = 1.2; ctx.strokeRect(Math.round(p.x-pw/2), Math.round(p.y-ph/2), Math.max(3, Math.round(pw)), Math.max(3, Math.round(ph)));
+        }
+        ctx.restore();
+      }
+
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      requestAnimationFrame(render);
+    }
+
+    function updateButtons() {
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+      hudTag.textContent = mode === 'eruption' ? '地爆直抛：按真实重力 g 计算滞空 → 360° 真双面空中翻转 → 弹性微弹'
+        : (mode === 'shockwave' ? '冲击波斜抛：侧下方爆风斜向抛翻 360° → 砸地弹性回位'
+        : '模块化缝合：下方抛翻在砸地瞬间无缝衔接 6 片厚边崩碎');
+    }
+    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateButtons(); }));
+    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateButtons(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateButtons(); });
+    updateButtons();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

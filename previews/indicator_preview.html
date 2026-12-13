@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 瞄准指示器 3D 预览</title>
+  <script src="stage_runtime.js"></script>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <button data-style="arch" class="style-btn">A · 一体晶拱</button>
+        <button data-style="prism" class="style-btn">B · 一体光棱</button>
+        <button data-style="blocks" class="style-btn">C · 立体箭块</button>
+      </div>
+      <div class="pw-grp">
+        <button data-mode="attack" class="mode-btn">普攻</button>
+        <button data-mode="pierce" class="mode-btn">穿刺双格</button>
+        <button data-mode="blocked" class="mode-btn">前排拦截</button>
+        <button data-mode="skill" class="mode-btn">法术技能</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="state-tag" class="pw-hud pw-hud-tr">SEAMLESS 3D</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const stateTag = document.getElementById('state-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    let pointerActive = false, pointerX = W * 0.5, pointerY = H * 0.35;
+
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => draw(),
+      onReplay: () => { pointerActive = false; draw(); },
+      onCam: (preset) => { cam.setPreset(preset); draw(); }
+    });
+
+    let style = host.params.style || 'arch';
+    let mode = host.params.mode || 'attack';
+
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: 0.0, pitch: 0.78, dist: 9.0, targetZ: 0.15, fovScale: 1.42, centerY: 0.54,
+      onHover: (sx, sy) => { pointerX = sx; pointerY = sy; pointerActive = true; },
+      onClick: (sx, sy) => { pointerX = sx; pointerY = sy; pointerActive = true; }
+    });
+    canvas.addEventListener('pointerleave', () => { pointerActive = false; });
+
+    function project(gx, gy, gz = 0) { return cam.project(gx, gy, gz); }
+    function rgba(rgb, a) { return `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${Math.max(0, Math.min(1, a)).toFixed(3)})`; }
+    function makeGrad(pStart, pEnd, rgb, aStart, aMid, aEnd) {
+      const g = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y);
+      g.addColorStop(0.0, rgba(rgb, aStart)); g.addColorStop(0.45, rgba(rgb, aMid)); g.addColorStop(1.0, rgba(rgb, aEnd));
+      return g;
+    }
+    function cellCenter(col, row) { return { gx: (col - 2) * 1.04, gy: (row - 2) * 1.18 }; }
+
+    function unprojectBoard(sx, sy) {
+      let best = { gx: 0, gy: 0, col: 2, row: 3, dist: 1e9 };
+      for (let r = 0; r < 5; r++) {
+        for (let c = 0; c < 5; c++) {
+          const cc = cellCenter(c, r), p = project(cc.gx, cc.gy, 0.08), d = Math.hypot(p.x - sx, p.y - sy);
+          if (d < best.dist) best = { gx: cc.gx, gy: cc.gy, col: c, row: r, dist: d };
+        }
+      }
+      return best;
+    }
+
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+    function strokeChain(pts, stroke, lw = 1) {
+      if (pts.length < 2) return;
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
+      ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke();
+    }
+
+    function drawBoard() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#202b32'); bg.addColorStop(1, '#364a3e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+      const pf = [project(-3.55,-3.1,-0.08), project(3.55,-3.1,-0.08), project(3.55,3.1,-0.08), project(-3.55,3.1,-0.08)];
+      drawPoly(pf, '#c6bc9f', '#8e846c');
+
+      const tiles = [];
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const cc = cellCenter(c, r); tiles.push({ r, c, gx: cc.gx, gy: cc.gy, vz: project(cc.gx, cc.gy, 0).vz }); }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.48, hh = 0.55;
+        drawPoly([project(tl.gx-hw,tl.gy-hh,0), project(tl.gx+hw,tl.gy-hh,0), project(tl.gx+hw,tl.gy+hh,0), project(tl.gx-hw,tl.gy+hh,0)], (tl.r + tl.c) % 2 === 0 ? '#3f4c58' : '#3a4652', '#29323b');
+      }
+      drawPoly([project(-2.62,-2.96,0.01), project(2.62,-2.96,0.01), project(2.62,2.96,0.01), project(-2.62,2.96,0.01)], null, '#c9a45c');
+    }
+
+    function drawCardOnCell(col, row, palette, isEnemy) {
+      const cc = cellCenter(col, row), hw = 0.40, hh = 0.48;
+      drawPoly([project(cc.gx-hw,cc.gy-hh,0.02), project(cc.gx+hw,cc.gy-hh,0.02), project(cc.gx+hw,cc.gy-hh,0.14), project(cc.gx-hw,cc.gy-hh,0.14)], '#6e5226', null);
+      drawPoly([project(cc.gx+hw,cc.gy-hh,0.02), project(cc.gx+hw,cc.gy+hh,0.02), project(cc.gx+hw,cc.gy+hh,0.14), project(cc.gx+hw,cc.gy-hh,0.14)], '#543c1a', null);
+      drawPoly([project(cc.gx-hw,cc.gy-hh,0.14), project(cc.gx+hw,cc.gy-hh,0.14), project(cc.gx+hw,cc.gy+hh,0.14), project(cc.gx-hw,cc.gy+hh,0.14)], palette.frame, '#f0d48a');
+      drawPoly([project(cc.gx-hw*0.78,cc.gy-hh*0.78,0.15), project(cc.gx+hw*0.78,cc.gy-hh*0.78,0.15), project(cc.gx+hw*0.78,cc.gy+hh*0.78,0.15), project(cc.gx-hw*0.78,cc.gy+hh*0.78,0.15)], palette.art, null);
+      const gem = project(cc.gx, cc.gy + hh * 0.85, 0.17);
+      pxRect(gem.x - 1.5, gem.y - 1.5, 3, 3, isEnemy ? '#ef5b5b' : '#4ad6c8');
+      const bl = project(cc.gx - hw * 0.62, cc.gy - hh * 0.62, 0.17), br = project(cc.gx + hw * 0.62, cc.gy - hh * 0.62, 0.17);
+      pxRect(bl.x - 3, bl.y - 3, 6, 6, '#d98a2b'); pxRect(br.x - 3, br.y - 3, 6, 6, '#c73e44');
+    }
+
+    function draw3DCellLock(col, row, pal, alphaScale = 1.0) {
+      const cc = cellCenter(col, row), hw = 0.48, hh = 0.55, z0 = 0.03, z1 = 0.18;
+      drawPoly([project(cc.gx-hw*0.94,cc.gy-hh*0.94,z0), project(cc.gx+hw*0.94,cc.gy-hh*0.94,z0), project(cc.gx+hw*0.94,cc.gy+hh*0.94,z0), project(cc.gx-hw*0.94,cc.gy+hh*0.94,z0)], rgba(pal.top, 0.18 * alphaScale), null);
+      drawPoly([project(cc.gx-hw,cc.gy-hh,z0), project(cc.gx+hw,cc.gy-hh,z0), project(cc.gx+hw,cc.gy-hh,z1), project(cc.gx-hw,cc.gy-hh,z1)], rgba(pal.side, 0.46 * alphaScale), rgba(pal.rim, 0.82 * alphaScale));
+      const corners = [{ x: -1, y: -1 }, { x: 1, y: -1 }, { x: 1, y: 1 }, { x: -1, y: 1 }];
+      ctx.strokeStyle = rgba(pal.rim, 0.92 * alphaScale); ctx.lineWidth = 2;
+      for (const k of corners) {
+        const pC = project(cc.gx + k.x * hw, cc.gy + k.y * hh, z1);
+        const pX = project(cc.gx + k.x * (hw - 0.22), cc.gy + k.y * hh, z1);
+        const pY = project(cc.gx + k.x * hw, cc.gy + k.y * (hh - 0.24), z1);
+        ctx.beginPath(); ctx.moveTo(pX.x, pX.y); ctx.lineTo(pC.x, pC.y); ctx.lineTo(pY.x, pY.y); ctx.stroke();
+      }
+    }
+
+    function draw3DShieldBlock(col, row) {
+      const cc = cellCenter(col, row), z0 = 0.16, z1 = 0.68;
+      const pTop = project(cc.gx, cc.gy - 0.32, z1 + 0.14), pBot = project(cc.gx, cc.gy - 0.32, z0);
+      const grad = ctx.createLinearGradient(pTop.x, pTop.y, pBot.x, pBot.y);
+      grad.addColorStop(0, 'rgba(255,232,148,0.68)'); grad.addColorStop(0.65, 'rgba(245,194,78,0.42)'); grad.addColorStop(1, 'rgba(220,152,42,0.14)');
+      drawPoly([project(cc.gx-0.34,cc.gy-0.32,z0), project(cc.gx+0.34,cc.gy-0.32,z0), project(cc.gx+0.38,cc.gy-0.32,z1), pTop, project(cc.gx-0.38,cc.gy-0.32,z1)], grad, 'rgba(255,242,190,0.90)', 1.5);
+    }
+
+    function buildUnifiedRibbonPoints(start, end, apex, thick, baseW, headW) {
+      const dx = end.gx - start.gx, dy = end.gy - start.gy, dist = Math.max(0.001, Math.hypot(dx, dy));
+      const nx = -dy / dist, ny = dx / dist, neckU = Math.max(0.58, 1.0 - 0.46 / dist), segs = 18;
+      const leftBot = [], rightBot = [], leftTop = [], rightTop = [], centerTop = [], shadowL = [], shadowR = [];
+      for (let i = 0; i <= segs; i++) {
+        const u = (i / segs) * neckU, w = baseW * (0.55 + 0.45 * (i / segs));
+        const gx = start.gx + dx * u, gy = start.gy + dy * u, gz = 0.22 + Math.sin(u * Math.PI) * apex, h = thick * (0.65 + 0.35 * (i / segs));
+        leftBot.push(project(gx+nx*w, gy+ny*w, gz)); rightBot.push(project(gx-nx*w, gy-ny*w, gz));
+        leftTop.push(project(gx+nx*w, gy+ny*w, gz+h)); rightTop.push(project(gx-nx*w, gy-ny*w, gz+h));
+        centerTop.push(project(gx, gy, gz+h*1.65));
+        shadowL.push(project(gx+nx*w, gy+ny*w, 0.03)); shadowR.push(project(gx-nx*w, gy-ny*w, 0.03));
+      }
+      const ngx = start.gx + dx * neckU, ngy = start.gy + dy * neckU, ngz = 0.22 + Math.sin(neckU * Math.PI) * apex;
+      leftBot.push(project(ngx+nx*headW, ngy+ny*headW, ngz)); rightBot.push(project(ngx-nx*headW, ngy-ny*headW, ngz));
+      leftTop.push(project(ngx+nx*headW, ngy+ny*headW, ngz+thick)); rightTop.push(project(ngx-nx*headW, ngy-ny*headW, ngz+thick));
+      shadowL.push(project(ngx+nx*headW, ngy+ny*headW, 0.03)); shadowR.push(project(ngx-nx*headW, ngy-ny*headW, 0.03));
+      const tipBot = project(end.gx, end.gy, 0.22), tipTop = project(end.gx, end.gy, 0.22 + thick * 0.85), tipSh = project(end.gx, end.gy, 0.03);
+      leftBot.push(tipBot); rightBot.push(tipBot); leftTop.push(tipTop); rightTop.push(tipTop); centerTop.push(tipTop); shadowL.push(tipSh); shadowR.push(tipSh);
+      return { leftBot, rightBot, leftTop, rightTop, centerTop, shadowL, shadowR, pStart: centerTop[0], pEnd: tipTop };
+    }
+
+    function drawVolumetricIndicator(start, end, pal) {
+      const dx = end.gx - start.gx, dy = end.gy - start.gy, dist = Math.hypot(dx, dy);
+      if (dist < 0.2) return;
+      const ux = dx / dist, uy = dy / dist, nx = -uy, ny = ux, apex = Math.min(1.5, 0.52 + dist * 0.25);
+
+      if (style === 'arch') {
+        const m = buildUnifiedRibbonPoints(start, end, apex, 0.14, 0.13, 0.30);
+        const topGrad = makeGrad(m.pStart, m.pEnd, pal.top, 0.04, 0.38, 0.78);
+        const sideLGrad = makeGrad(m.pStart, m.pEnd, pal.side, 0.04, 0.44, 0.82);
+        const sideRGrad = makeGrad(m.pStart, m.pEnd, pal.sideDark, 0.04, 0.50, 0.86);
+        const rimGrad = makeGrad(m.pStart, m.pEnd, pal.rim, 0.05, 0.52, 0.98);
+        const shGrad = makeGrad(m.shadowL[0], m.shadowL[m.shadowL.length - 1], [10, 14, 20], 0.02, 0.14, 0.28);
+        drawPoly([...m.shadowL, ...m.shadowR.slice().reverse()], shGrad, null);
+        drawPoly([...m.leftBot, ...m.leftTop.slice().reverse()], sideLGrad, null);
+        drawPoly([...m.rightBot, ...m.rightTop.slice().reverse()], sideRGrad, null);
+        drawPoly([...m.leftTop, ...m.rightTop.slice().reverse()], topGrad, null);
+        strokeChain(m.leftTop, rimGrad, 1.3); strokeChain(m.rightTop, rimGrad, 1.3);
+      } else if (style === 'prism') {
+        const m = buildUnifiedRibbonPoints(start, end, apex, 0.14, 0.15, 0.32);
+        const leftSlopeGrad = makeGrad(m.pStart, m.pEnd, pal.top, 0.04, 0.42, 0.82);
+        const rightSlopeGrad = makeGrad(m.pStart, m.pEnd, pal.sideDark, 0.04, 0.48, 0.86);
+        const ridgeGrad = makeGrad(m.pStart, m.pEnd, pal.rim, 0.06, 0.58, 0.98);
+        const shGrad = makeGrad(m.shadowL[0], m.shadowL[m.shadowL.length - 1], [10, 14, 20], 0.02, 0.14, 0.28);
+        drawPoly([...m.shadowL, ...m.shadowR.slice().reverse()], shGrad, null);
+        drawPoly([...m.leftBot, ...m.centerTop.slice().reverse()], leftSlopeGrad, null);
+        drawPoly([...m.centerTop, ...m.rightBot.slice().reverse()], rightSlopeGrad, null);
+        strokeChain(m.centerTop, ridgeGrad, 1.6);
+      } else {
+        const count = Math.max(4, Math.min(7, Math.round(dist * 2.0))), thick = 0.14, hw = 0.18, hl = 0.14;
+        for (let i = 0; i < count; i++) {
+          const uNorm = (i + 1) / count, u = uNorm * 0.94, ramp = 0.08 + 0.92 * Math.pow(uNorm, 1.4);
+          const gx = start.gx + dx * u, gy = start.gy + dy * u, gz = 0.22 + Math.sin(u * Math.PI) * apex;
+          const isLast = (i === count - 1), scaleW = isLast ? 1.55 : (0.75 + 0.30 * uNorm), scaleL = isLast ? 1.55 : 1.0;
+          const pts2D = [
+            { x: gx + ux*hl*scaleL, y: gy + uy*hl*scaleL },
+            { x: gx - ux*hl*0.35*scaleL + nx*hw*scaleW, y: gy - uy*hl*0.35*scaleL + ny*hw*scaleW },
+            { x: gx - ux*hl*(isLast?0.65:1.05)*scaleL, y: gy - uy*hl*(isLast?0.65:1.05)*scaleL },
+            { x: gx - ux*hl*0.35*scaleL - nx*hw*scaleW, y: gy - uy*hl*0.35*scaleL - ny*hw*scaleW },
+          ];
+          drawPoly(pts2D.map(q => project(q.x, q.y, 0.03)), rgba([10, 14, 20], 0.28 * ramp), null);
+          const bot = pts2D.map(q => project(q.x, q.y, gz)), top = pts2D.map(q => project(q.x, q.y, gz + thick));
+          drawPoly([bot[1], bot[2], top[2], top[1]], rgba(pal.side, 0.72 * ramp), null);
+          drawPoly([bot[2], bot[3], top[3], top[2]], rgba(pal.sideDark, 0.78 * ramp), null);
+          drawPoly([bot[0], bot[1], top[1], top[0]], rgba(pal.side, 0.72 * ramp), null);
+          drawPoly([bot[3], bot[0], top[0], top[3]], rgba(pal.sideDark, 0.78 * ramp), null);
+          drawPoly(top, rgba(pal.top, 0.74 * ramp), null);
+          strokeChain([top[1], top[0], top[3]], rgba(pal.rim, 0.96 * ramp), 1.2);
+        }
+      }
+    }
+
+    function draw() {
+      cam.update();
+      ctx.clearRect(0, 0, W, H);
+      drawBoard();
+      drawCardOnCell(2, 1, { frame: '#c9a14a', art: '#6b2830' }, false);
+      drawCardOnCell(2, 3, { frame: '#b9934b', art: '#385161' }, true);
+      drawCardOnCell(2, 4, { frame: '#b9934b', art: '#2b395c' }, true);
+
+      const attacker = cellCenter(2, 1), defaultRow = (mode === 'blocked') ? 4 : 3;
+      const target = pointerActive ? unprojectBoard(pointerX, pointerY) : { ...cellCenter(2, defaultRow), col: 2, row: defaultRow };
+      const palettes = {
+        origin:    { top: [244,214,134], side: [196,152,68],  sideDark: [142,102,38], rim: [255,240,190] },
+        attack:    { top: [244,178,72],  side: [196,108,34],  sideDark: [138,62,18],  rim: [255,240,192] },
+        pierce:    { top: [255,106,82],  side: [202,54,42],   sideDark: [136,28,28],  rim: [255,224,206] },
+        pierceSub: { top: [255,184,84],  side: [194,114,34],  sideDark: [134,72,20],  rim: [255,238,190] },
+        blocked:   { top: [220,88,88],   side: [162,44,48],   sideDark: [110,26,30],  rim: [255,204,204] },
+        blocker:   { top: [245,198,86],  side: [214,160,52],  sideDark: [160,110,28], rim: [255,238,172] },
+        skill:     { top: [84,220,236],  side: [34,146,174],  sideDark: [20,96,124],  rim: [218,252,255] },
+      };
+
+      draw3DCellLock(2, 1, palettes.origin, 0.50);
+      if (mode === 'blocked') {
+        const blocker = cellCenter(2, 3);
+        draw3DCellLock(2, 3, palettes.blocker, 1.0); draw3DCellLock(2, 4, palettes.blocked, 0.72);
+        drawVolumetricIndicator(attacker, blocker, palettes.blocked); draw3DShieldBlock(2, 3);
+        stateTag.textContent = 'SEAMLESS · BLOCKED';
+        hudTag.textContent = '前排拦截：一体无缝渐变红拱止步拦截者，立起垂直渐变晶盾';
+      } else if (mode === 'pierce') {
+        const primary = cellCenter(2, 3), secondary = cellCenter(2, 4);
+        draw3DCellLock(2, 3, palettes.pierce, 1.0); draw3DCellLock(2, 4, palettes.pierceSub, 0.92);
+        drawVolumetricIndicator(attacker, primary, palettes.pierce); drawVolumetricIndicator(primary, secondary, palettes.pierceSub);
+        stateTag.textContent = 'SEAMLESS · PIERCE';
+        hudTag.textContent = '长枪穿刺：两段一体无缝渐变晶拱贯穿主/次目标';
+      } else if (mode === 'skill') {
+        draw3DCellLock(target.col, target.row, palettes.skill, 1.0);
+        drawVolumetricIndicator(attacker, target, palettes.skill);
+        stateTag.textContent = 'SEAMLESS · SKILL';
+        hudTag.textContent = '技能/法术：一体无缝青金渐变光棱（鼠标悬停换格 · 拖拽旋转 3D 视角）';
+      } else {
+        draw3DCellLock(target.col, target.row, palettes.attack, 1.0);
+        drawVolumetricIndicator(attacker, target, palettes.attack);
+        stateTag.textContent = 'SEAMLESS · ATTACK';
+        hudTag.textContent = '一体无缝立体半透明 · 尾→头连续渐变（悬停指格 · 拖拽旋转 3D 视角）';
+      }
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      requestAnimationFrame(draw);
+    }
+
+    function updateButtons() {
+      document.querySelectorAll('.style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === style));
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+    }
+    document.querySelectorAll('.style-btn').forEach(b => b.addEventListener('click', () => { style = b.dataset.style; updateButtons(); }));
+    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; updateButtons(); }));
+    updateButtons();
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>

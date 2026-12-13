@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 法术弹道特效 3D 预览</title>
+  <script src="stage_runtime.js"></script>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <button data-spell="fire" class="spell-btn">A · 炽晶抛射</button>
+        <button data-spell="frost" class="spell-btn">B · 极速冰枪</button>
+        <button data-spell="gale" class="spell-btn">C · 贴地风弧</button>
+        <button data-spell="seal" class="spell-btn">D · 凌空盖印</button>
+      </div>
+      <div class="pw-grp">
+        <button id="btn-cast">▶ 重播</button>
+        <button id="btn-loop" class="on">⇄ 连播</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">FIREBALL</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const phaseTag = document.getElementById('phase-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    let simTime = 0, lastNow = performance.now(), targetCell = { col: 2, row: 3 };
+    const casterCell = { col: 1, row: 0 };
+
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => updateButtons(),
+      onReplay: () => { simTime = 0; },
+      onCam: (preset) => cam.setPreset(preset)
+    });
+
+    let spell = host.params.spell || 'fire';
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: 0.0, pitch: 0.76, dist: 9.0, targetZ: 0.25, fovScale: 1.42, centerY: 0.56,
+      onClick: (sx, sy) => {
+        const picked = pickCell(sx, sy);
+        if (picked.col !== casterCell.col || picked.row !== casterCell.row) targetCell = { col: picked.col, row: picked.row };
+        simTime = 0;
+      }
+    });
+
+    const T_PREP = 0.20, T_FLY = 0.42, T_HIT = 0.40, T_HOLD = 0.65;
+    const burstSeeds = Array.from({ length: 18 }, (_, i) => { const a = (i / 18) * Math.PI * 2 + (i % 3) * 0.17; return { a, spd: 0.65 + (i % 4) * 0.25, vz: 0.55 + (i % 3) * 0.32, sz: (i % 3 === 0) ? 3.5 : 2.5 }; });
+
+    function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+    function easeInQuad(x) { return x * x; }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function easeWhip(x) { return x < 0.3 ? (x / 0.3) * 0.14 : 0.14 + 0.86 * Math.pow((x - 0.3) / 0.7, 1.45); }
+    function project(gx, gy, gz = 0) { return cam.project(gx, gy, gz); }
+    function cellCenter(col, row) { return { gx: (col - 2) * 1.04, gy: (row - 2) * 1.18 }; }
+    function pickCell(sx, sy) {
+      let best = { col: 2, row: 3, d: 1e9 };
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const cc = cellCenter(c, r), p = project(cc.gx, cc.gy, 0.08), d = Math.hypot(p.x - sx, p.y - sy); if (d < best.d) best = { col: c, row: r, d }; }
+      return best;
+    }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+
+    function drawBoard() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#202b32'); bg.addColorStop(1, '#364a3e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      drawPoly([project(-3.55,-3.1,-0.08), project(3.55,-3.1,-0.08), project(3.55,3.1,-0.08), project(-3.55,3.1,-0.08)], '#c6bc9f', '#8e846c');
+      const tiles = [];
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const cc = cellCenter(c, r); tiles.push({ r, c, gx: cc.gx, gy: cc.gy, vz: project(cc.gx, cc.gy, 0).vz }); }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.48, hh = 0.55;
+        drawPoly([project(tl.gx-hw,tl.gy-hh,0), project(tl.gx+hw,tl.gy-hh,0), project(tl.gx+hw,tl.gy+hh,0), project(tl.gx-hw,tl.gy+hh,0)], (tl.r + tl.c) % 2 === 0 ? '#3f4c58' : '#3a4652', '#29323b');
+      }
+      drawPoly([project(-2.62,-2.96,0.01), project(2.62,-2.96,0.01), project(2.62,2.96,0.01), project(-2.62,2.96,0.01)], null, '#c9a45c');
+    }
+
+    function drawCardOnCell(col, row, art, hitFlash = 0, knockX = 0, knockY = 0) {
+      const cc = cellCenter(col, row), gx = cc.gx + knockX, gy = cc.gy + knockY, hw = 0.40, hh = 0.48;
+      drawPoly([project(gx-hw,gy-hh,0.02), project(gx+hw,gy-hh,0.02), project(gx+hw,gy-hh,0.14), project(gx-hw,gy-hh,0.14)], '#6e5226', null);
+      drawPoly([project(gx-hw,gy-hh,0.14), project(gx+hw,gy-hh,0.14), project(gx+hw,gy+hh,0.14), project(gx-hw,gy+hh,0.14)], '#c9a14a', '#f0d48a');
+      drawPoly([project(gx-hw*0.78,gy-hh*0.78,0.15), project(gx+hw*0.78,gy-hh*0.78,0.15), project(gx+hw*0.78,gy+hh*0.78,0.15), project(gx-hw*0.78,gy+hh*0.78,0.15)], art, null);
+      if (hitFlash > 0.01) drawPoly([project(gx-hw,gy-hh,0.16), project(gx+hw,gy-hh,0.16), project(gx+hw,gy+hh,0.16), project(gx-hw,gy+hh,0.16)], `rgba(255,250,232,${(hitFlash*0.85).toFixed(2)})`, null);
+    }
+
+    function sampleArc3D(s, e, apex, sideBow, u) {
+      const dx = e.gx - s.gx, dy = e.gy - s.gy, len = Math.max(0.001, Math.hypot(dx, dy));
+      const nx = -dy / len, ny = dx / len, bow = Math.sin(u * Math.PI) * sideBow;
+      return { gx: s.gx + dx * u + nx * bow, gy: s.gy + dy * u + ny * bow, gz: 0.24 + Math.sin(u * Math.PI) * apex };
+    }
+
+    function drawTaperedTrail(s, e, apex, sideBow, headU, tailLen, pal) {
+      const segs = 12, startU = Math.max(0, headU - tailLen);
+      for (let i = 0; i < segs; i++) {
+        const frac = i / segs, u = startU + (headU - startU) * frac, pt3 = sampleArc3D(s, e, apex, sideBow, u);
+        const p = project(pt3.gx, pt3.gy, pt3.gz), sh = project(pt3.gx, pt3.gy, 0.03), a = Math.pow(frac, 1.5);
+        pxRect(sh.x - 2, sh.y - 1, 4, 2, `rgba(10,14,20,${(a*0.30).toFixed(2)})`);
+        const rO = 2.5 + frac * 5.5, rC = 1.2 + frac * 3.2;
+        pxRect(p.x - rO*0.5, p.y - rO*0.5, rO, rO, pal.glow(a * 0.55));
+        pxRect(p.x - rC*0.5, p.y - rC*0.5, rC, rC, pal.core(a * 0.95));
+      }
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+      simTime += dt * host.timeScale;
+      const total = T_PREP + T_FLY + T_HIT + T_HOLD;
+      if (host.autoLoop && simTime > total) simTime = 0;
+      const elapsed = simTime;
+
+      const prepP = clamp01(elapsed / T_PREP), flyP = clamp01((elapsed - T_PREP) / T_FLY), hitP = clamp01((elapsed - T_PREP - T_FLY) / T_HIT);
+      const inPrep = elapsed < T_PREP, inFly = elapsed >= T_PREP && elapsed < T_PREP + T_FLY, inHit = elapsed >= T_PREP + T_FLY && elapsed < T_PREP + T_FLY + T_HIT;
+      const shakeAmt = (inHit && hitP < 0.35) ? (1 - hitP / 0.35) * 2.8 : 0;
+      cam.state.shakeX = shakeAmt * Math.sin(elapsed * 90);
+      cam.state.shakeY = shakeAmt * Math.cos(elapsed * 110);
+      cam.update();
+
+      ctx.clearRect(0, 0, W, H);
+      drawBoard();
+
+      const s = cellCenter(casterCell.col, casterCell.row), e = cellCenter(targetCell.col, targetCell.row);
+      const hitFlash = inHit && hitP < 0.32 ? (1 - hitP / 0.32) : 0;
+      const knockAmp = inHit && hitP < 0.45 ? Math.sin((hitP / 0.45) * Math.PI) * 0.12 : 0;
+      const dx = e.gx - s.gx, dy = e.gy - s.gy, len = Math.max(0.01, Math.hypot(dx, dy));
+
+      drawCardOnCell(casterCell.col, casterCell.row, '#2a415c', inPrep ? prepP * 0.35 : 0);
+      drawCardOnCell(targetCell.col, targetCell.row, '#522c38', hitFlash, (dx/len)*knockAmp, (dy/len)*knockAmp);
+
+      if (spell === 'fire') {
+        phaseTag.textContent = 'A · METEOR ARC';
+        hudTag.textContent = 'A · 炽晶抛射：高抛物线加速甩射 + 地面伴影 → 十字爆裂（单击换目标格）';
+        const apex = 1.75, sideBow = 0.28;
+        if (inPrep) {
+          const pS = project(s.gx, s.gy, 0.30), r = (1 - prepP) * 16 + 3;
+          for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + prepP * 2; pxRect(pS.x + Math.cos(a)*r - 1.5, pS.y + Math.sin(a)*r*0.6 - 1.5, 3, 3, '#ffd466'); }
+          pxRect(pS.x - 3, pS.y - 3, 6, 6, '#ff8e36'); pxRect(pS.x - 1, pS.y - 1, 2, 2, '#fff8d6');
+        } else if (inFly) {
+          const u = easeWhip(flyP);
+          drawTaperedTrail(s, e, apex, sideBow, u, 0.36, { glow: a => `rgba(255,96,34,${a.toFixed(2)})`, core: a => `rgba(255,224,116,${a.toFixed(2)})` });
+          const cur = sampleArc3D(s, e, apex, sideBow, u), p = project(cur.gx, cur.gy, cur.gz);
+          drawPoly([{x:p.x,y:p.y-7},{x:p.x+6,y:p.y},{x:p.x,y:p.y+7},{x:p.x-6,y:p.y}], '#ff6e2a', '#fff0a8', 1.3);
+          pxRect(p.x - 2, p.y - 2, 4, 4, '#fffbe0');
+        } else if (inHit) {
+          const pE = project(e.gx, e.gy, 0.24), r = 5 + easeOutCubic(hitP) * 28, a = 1 - hitP;
+          drawPoly([{x:pE.x,y:pE.y-r*0.7},{x:pE.x+r,y:pE.y},{x:pE.x,y:pE.y+r*0.7},{x:pE.x-r,y:pE.y}], `rgba(255,112,38,${(a*0.45).toFixed(2)})`, `rgba(255,234,152,${a.toFixed(2)})`, 1.6);
+          for (const b of burstSeeds) { const p = project(e.gx + Math.cos(b.a)*hitP*0.95*b.spd, e.gy + Math.sin(b.a)*hitP*0.95*b.spd, 0.22 + hitP*0.7*b.vz - hitP*hitP*0.5); pxRect(p.x, p.y, b.sz, b.sz, `rgba(255,${Math.round(230-hitP*150)},70,${a.toFixed(2)})`); }
+        }
+      } else if (spell === 'frost') {
+        phaseTag.textContent = 'B · FROST LANCE';
+        hudTag.textContent = 'B · 极速冰枪：凝结尖锐棱冰矛 → 贴空疾射 + 冰晶棱尾 → 六芒寒星绽裂';
+        const apex = 0.38;
+        if (inPrep) { const pS = project(s.gx, s.gy, 0.36), lenL = prepP * 12; pxRect(pS.x-2, pS.y-lenL*0.5, 4, lenL, '#9cf4ff'); pxRect(pS.x-1, pS.y-lenL*0.4, 2, lenL*0.8, '#fff'); }
+        else if (inFly) {
+          const u = easeWhip(flyP);
+          drawTaperedTrail(s, e, apex, 0, u, 0.42, { glow: a => `rgba(74,206,246,${a.toFixed(2)})`, core: a => `rgba(220,252,255,${a.toFixed(2)})` });
+          const cur = sampleArc3D(s, e, apex, 0, u), prv = sampleArc3D(s, e, apex, 0, Math.max(0, u - 0.08));
+          const p = project(cur.gx, cur.gy, cur.gz), p0 = project(prv.gx, prv.gy, prv.gz), ang = Math.atan2(p.y - p0.y, p.x - p0.x);
+          ctx.save(); ctx.translate(Math.round(p.x), Math.round(p.y)); ctx.rotate(ang);
+          drawPoly([{x:13,y:0},{x:-4,y:-4.5},{x:-9,y:0},{x:-4,y:4.5}], '#7ce6ff', '#f0ffff', 1.3);
+          pxRect(-3, -1, 11, 2, '#fff'); ctx.restore();
+        } else if (inHit) {
+          const pE = project(e.gx, e.gy, 0.24), a = 1 - hitP, r = 5 + easeOutCubic(hitP) * 24;
+          for (let k = 0; k < 6; k++) { const ang = (k * Math.PI) / 3; ctx.strokeStyle = `rgba(218,252,255,${a.toFixed(2)})`; ctx.lineWidth = 1.7; ctx.beginPath(); ctx.moveTo(pE.x, pE.y); ctx.lineTo(pE.x + Math.cos(ang)*r, pE.y + Math.sin(ang)*r*0.65); ctx.stroke(); }
+          for (const b of burstSeeds.slice(0, 12)) { const p = project(e.gx + Math.cos(b.a)*hitP*0.8*b.spd, e.gy + Math.sin(b.a)*hitP*0.8*b.spd, 0.22 + hitP*0.6*b.vz); pxRect(p.x, p.y, b.sz, b.sz, `rgba(170,245,255,${a.toFixed(2)})`); }
+        }
+      } else if (spell === 'gale') {
+        phaseTag.textContent = 'C · GALE CRESCENT';
+        hudTag.textContent = 'C · 贴地风弧：紧贴石砖呼啸掠过的半透明青白弯月风刃 + 卷尘';
+        const apex = 0.08;
+        if (inPrep) { const pS = project(s.gx, s.gy, 0.16), r = 11 * (1 - prepP) + 4; ctx.strokeStyle = 'rgba(178,246,236,0.85)'; ctx.lineWidth = 1.6; ctx.strokeRect(Math.round(pS.x - r), Math.round(pS.y - r*0.5), Math.round(r*2), Math.round(r)); }
+        else if (inFly) {
+          const u = easeOutCubic(flyP), cur = sampleArc3D(s, e, apex, 0, u), prv = sampleArc3D(s, e, apex, 0, Math.max(0, u - 0.06));
+          const p = project(cur.gx, cur.gy, cur.gz), p0 = project(prv.gx, prv.gy, prv.gz), ang = Math.atan2(p.y - p0.y, p.x - p0.x);
+          drawTaperedTrail(s, e, apex, 0, u, 0.30, { glow: a => `rgba(134,226,216,${(a*0.55).toFixed(2)})`, core: a => `rgba(232,255,250,${(a*0.85).toFixed(2)})` });
+          ctx.save(); ctx.translate(Math.round(p.x), Math.round(p.y)); ctx.rotate(ang);
+          drawPoly([{x:8,y:0},{x:1,y:-14},{x:-5,y:-16},{x:1,y:0},{x:-5,y:16},{x:1,y:14}], 'rgba(156,242,232,0.68)', '#eafffc', 1.3); ctx.restore();
+        } else if (inHit) {
+          const a = 1 - hitP;
+          for (const b of burstSeeds.slice(0, 14)) { const p = project(e.gx + (dx/len)*hitP*0.9 + Math.cos(b.a)*hitP*0.6, e.gy + (dy/len)*hitP*0.9 + Math.sin(b.a)*hitP*0.6, 0.14 + hitP*0.35); pxRect(p.x, p.y, 2.5, 2.5, `rgba(208,252,244,${a.toFixed(2)})`); }
+        }
+      } else {
+        phaseTag.textContent = 'D · OVERHEAD SEAL';
+        hudTag.textContent = 'D · 凌空盖印：跳过飞行子弹，目标正上方凝结紫金符阵垂直压落锁死';
+        if (inPrep || inFly) {
+          const pDrop = inPrep ? 0 : easeInQuad(flyP), z = 1.60 - pDrop * 1.38, r = 0.62 * (inPrep ? easeOutCubic(prepP) : 1.0), spin = inPrep ? prepP * 0.8 : 0.8 + flyP * 0.4;
+          const sh = 0.35 + pDrop * 0.35;
+          drawPoly([project(e.gx-sh,e.gy-sh,0.16), project(e.gx+sh,e.gy-sh,0.16), project(e.gx+sh,e.gy+sh,0.16), project(e.gx-sh,e.gy+sh,0.16)], `rgba(116,68,178,${(0.28+pDrop*0.25).toFixed(2)})`, null);
+          const pts = Array.from({ length: 4 }, (_, i) => { const a = spin + (i * Math.PI) / 2; return project(e.gx + Math.cos(a)*r, e.gy + Math.sin(a)*r*1.1, z); });
+          drawPoly(pts, 'rgba(164,108,236,0.44)', '#f6d986', 1.7);
+          const inner = Array.from({ length: 4 }, (_, i) => { const a = -spin + (i * Math.PI) / 2 + Math.PI / 4; return project(e.gx + Math.cos(a)*r*0.55, e.gy + Math.sin(a)*r*0.62, z + 0.02); });
+          drawPoly(inner, 'rgba(246,217,134,0.32)', '#fff4cf', 1.3);
+        } else if (inHit) {
+          const a = 1 - hitP, r = 0.55 + easeOutCubic(hitP) * 0.60;
+          drawPoly([project(e.gx,e.gy-r,0.18), project(e.gx+r,e.gy,0.18), project(e.gx,e.gy+r,0.18), project(e.gx-r,e.gy,0.18)], `rgba(164,108,236,${(a*0.28).toFixed(2)})`, `rgba(246,217,134,${a.toFixed(2)})`, 2);
+        }
+      }
+
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      requestAnimationFrame(render);
+    }
+
+    function updateButtons() {
+      document.querySelectorAll('.spell-btn').forEach(b => b.classList.toggle('active', b.dataset.spell === spell));
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+    }
+    document.querySelectorAll('.spell-btn').forEach(b => b.addEventListener('click', () => { spell = b.dataset.spell; simTime = 0; updateButtons(); }));
+    document.getElementById('btn-cast').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateButtons(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateButtons(); });
+    updateButtons();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

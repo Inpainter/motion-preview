@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 战术与终局 3D 预览</title>
+  <script src="stage_runtime.js"></script>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <button data-mode="pierce" class="mode-btn">🔱 长枪穿刺双格</button>
+        <button data-mode="banner" class="mode-btn">🚩 军旗光环增幅</button>
+        <button data-mode="lethal" class="mode-btn">👑 主将终局击破</button>
+      </div>
+      <div class="pw-grp">
+        <button id="btn-play">▶ 重播</button>
+        <button id="btn-loop" class="on">⇄ 连播</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">PIERCE</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const phaseTag = document.getElementById('phase-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    let simTime = 0, lastNow = performance.now();
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => updateUI(),
+      onReplay: () => { simTime = 0; },
+      onCam: (preset) => cam.setPreset(preset)
+    });
+
+    let mode = host.params.mode || 'pierce';
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: -0.38, pitch: 0.66, dist: 6.7, targetZ: 0.22, fovScale: 1.38, centerY: 0.56,
+      onClick: () => { simTime = 0; }
+    });
+
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function clamp01(x) { return clamp(x, 0, 1); }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+    function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+    function project(x, y, z) { return cam.project(x, y, z); }
+
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) { const px = Math.round(pts[i].x), py = Math.round(pts[i].y); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function shadeHex(hex, factor) {
+      const n = parseInt(hex.slice(1), 16);
+      return `rgb(${clamp(Math.round(((n>>16)&255)*factor),0,255)},${clamp(Math.round(((n>>8)&255)*factor),0,255)},${clamp(Math.round((n&255)*factor),0,255)})`;
+    }
+
+    let drawQueue = [];
+    function pushDraw(depth, fn) { drawQueue.push({ depth, fn }); }
+    function flushQueue() { drawQueue.sort((a, b) => b.depth - a.depth); for (const it of drawQueue) it.fn(); drawQueue = []; }
+
+    function drawBoard(glows = []) {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#1e2730'); grad.addColorStop(1, '#2f3d37');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+      const bx = 2.05, by = 2.25, bz0 = -0.22, bz1 = -0.02;
+      const top = [project(-bx,-by,bz1), project(bx,-by,bz1), project(bx,by,bz1), project(-bx,by,bz1)];
+      const bot = [project(-bx,-by,bz0), project(bx,-by,bz0), project(bx,by,bz0), project(-bx,by,bz0)];
+      const walls = [
+        { pts: [bot[0], bot[1], top[1], top[0]], col: '#8d836b' },
+        { pts: [bot[1], bot[2], top[2], top[1]], col: '#786f5a' },
+        { pts: [bot[2], bot[3], top[3], top[2]], col: '#69614e' },
+        { pts: [bot[3], bot[0], top[0], top[3]], col: '#9a9076' },
+      ];
+      walls.sort((a, b) => (b.pts[0].vz + b.pts[1].vz) - (a.pts[0].vz + a.pts[1].vz));
+      for (const w of walls) drawPoly(w.pts, w.col, '#544e3f', 1);
+      drawPoly(top, '#beb498', '#8d836b', 1.2);
+
+      const tiles = [];
+      for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++) { const cx = c * 1.24, cy = r * 1.38; tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz }); }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.57, hh = 0.64;
+        const q = [project(tl.cx-hw, tl.cy-hh, 0), project(tl.cx+hw, tl.cy-hh, 0), project(tl.cx+hw, tl.cy+hh, 0), project(tl.cx-hw, tl.cy+hh, 0)];
+        drawPoly(q, (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652', '#263038', 1);
+        for (const g of glows) if (g.c === tl.c && g.r === tl.r && g.a > 0.01) drawPoly(q, g.fill, g.stroke, 1.5);
+      }
+    }
+
+    function queueCard3D(opts) {
+      const { gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0, art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94', atk = '4', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f', flash = 0, flashCol = '255,244,210', crown = false, scaleXY = 1.0, crackU = 0 } = opts;
+      const hw = 0.45 * scaleXY, hh = 0.55 * scaleXY, ht = 0.068;
+      const cx = Math.cos(pitchX), sx = Math.sin(pitchX), cy = Math.cos(rollY), sy = Math.sin(rollY), cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      const rot = (lx, ly, lz) => { const y1 = ly*cx-lz*sx, z1 = ly*sx+lz*cx, x2 = lx*cy+z1*sy, z2 = -lx*sy+z1*cy; return { x: x2*cz-y1*sz, y: x2*sz+y1*cz, z: z2 }; };
+      const wpt = (lx, ly, lz) => { const r = rot(lx, ly, lz); return { x: gx+r.x, y: gy+r.y, z: Math.max(0.01, gz+r.z) }; };
+      const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
+
+      const shA = clamp01(0.42 - (gz - 0.14) * 0.12);
+      pushDraw(project(gx, gy, 0.01).vz + 10, () => drawPoly([project(gx-hw,gy-hh,0.01), project(gx+hw,gy-hh,0.01), project(gx+hw,gy+hh,0.01), project(gx-hw,gy+hh,0.01)], `rgba(8,12,18,${shA.toFixed(2)})`, null));
+
+      const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
+      const faceDefs = [
+        { name: 'sideB', n: [0,-1,0], verts: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#9c732e' },
+        { name: 'sideT', n: [0, 1,0], verts: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#9c732e' },
+        { name: 'sideR', n: [1, 0,0], verts: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#9c732e' },
+        { name: 'sideL', n: [-1,0,0], verts: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#9c732e' },
+        { name: 'back',  n: [0, 0,-1], verts: [[-hw,hh,-ht],[hw,hh,-ht],[hw,-hh,-ht],[-hw,-hh,-ht]], col: '#9e7833' },
+        { name: 'front', n: [0, 0, 1], verts: [[-hw,-hh,ht],[hw,-hh,ht],[hw,hh,ht],[-hw,hh,ht]], col: frameCol },
+      ];
+      for (const fd of faceDefs) {
+        const wn = rot(fd.n[0], fd.n[1], fd.n[2]), ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
+        const mc = { x: (ws[0].x+ws[1].x+ws[2].x+ws[3].x)*0.25, y: (ws[0].y+ws[1].y+ws[2].y+ws[3].y)*0.25, z: (ws[0].z+ws[1].z+ws[2].z+ws[3].z)*0.25 };
+        if (wn.x*(cam.state.pos.x-mc.x) + wn.y*(cam.state.pos.y-mc.y) + wn.z*(cam.state.pos.z-mc.z) <= 0) continue;
+        const pts = ws.map(w => project(w.x, w.y, w.z)), depth = (pts[0].vz+pts[1].vz+pts[2].vz+pts[3].vz)*0.25;
+        const ndl = clamp(0.62 + 0.45 * (wn.x*lightDir.x + wn.y*lightDir.y + wn.z*lightDir.z), 0.48, 1.15);
+        pushDraw(depth, () => {
+          if (fd.name === 'front') {
+            drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.5);
+            drawPoly([ppt(-hw*0.8,-hh*0.82,ht+0.008), ppt(hw*0.8,-hh*0.82,ht+0.008), ppt(hw*0.8,hh*0.82,ht+0.008), ppt(-hw*0.8,hh*0.82,ht+0.008)], art, '#5c431d', 1);
+            if (crown) drawPoly([ppt(-0.24,hh*0.56,ht+0.02), ppt(-0.18,hh*0.90,ht+0.02), ppt(-0.07,hh*0.70,ht+0.02), ppt(0,hh*0.96,ht+0.02), ppt(0.07,hh*0.70,ht+0.02), ppt(0.18,hh*0.90,ht+0.02), ppt(0.24,hh*0.56,ht+0.02)], '#f7cf62', '#fff7d4', 1.2);
+            if (atk !== '') {
+              const bl = ppt(-hw*0.67,-hh*0.67,ht+0.02), br = ppt(hw*0.67,-hh*0.67,ht+0.02);
+              pxRect(bl.x-7, bl.y-7, 14, 14, atkCol); pxRect(br.x-7, br.y-7, 14, 14, hpCol);
+              ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y+0.5)); ctx.fillText(hp, Math.round(br.x), Math.round(br.y+0.5));
+            }
+            if (crackU > 0) {
+              const cracks = [[[0,0],[-0.28,-0.34],[-0.46,-0.54]],[[0,0],[0.32,-0.22],[0.48,-0.46]],[[0,0],[0.22,0.34],[0.44,0.54]],[[0,0],[-0.26,0.28],[-0.46,0.50]]];
+              ctx.strokeStyle = '#ffea9e'; ctx.lineWidth = 2.4;
+              for (const cr of cracks) {
+                ctx.beginPath(); const p0 = ppt(cr[0][0], cr[0][1], ht+0.025), p1 = ppt(cr[1][0]*clamp01(crackU*1.5), cr[1][1]*clamp01(crackU*1.5), ht+0.025);
+                ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y);
+                if (crackU > 0.5) { const u2 = (crackU - 0.5) * 2, p2 = ppt(cr[1][0]+(cr[2][0]-cr[1][0])*u2, cr[1][1]+(cr[2][1]-cr[1][1])*u2, ht+0.025); ctx.lineTo(p2.x, p2.y); }
+                ctx.stroke();
+              }
+            }
+            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash*0.84).toFixed(2)})`, null);
+          } else if (fd.name === 'back') drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.2);
+          else drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
+        });
+      }
+    }
+
+    function queuePopup(gx, gy, gz, text, color, p) {
+      if (p <= 0 || p >= 1) return;
+      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.65), a = p < 0.72 ? 1 : (1 - (p - 0.72) / 0.28);
+      pushDraw(pos.vz - 5, () => {
+        ctx.save(); ctx.globalAlpha = clamp01(a); ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0d1218'; ctx.fillText(text, Math.round(pos.x + 1.5), Math.round(pos.y + 1.5));
+        ctx.fillStyle = color; ctx.fillText(text, Math.round(pos.x), Math.round(pos.y)); ctx.restore();
+      });
+    }
+
+    const genShards = Array.from({ length: 10 }, (_, i) => { const a = (i / 10) * Math.PI * 2 + (i % 3) * 0.14; return { vx: Math.cos(a)*(1.2+(i%4)*0.42), vy: Math.sin(a)*(1.2+(i%4)*0.42), vz0: 5.4+(i%4)*1.15, w: 0.24+(i%3)*0.08, h: 0.26+((i+1)%3)*0.07, c: i%2===0?'#d8a642':'#69242c' }; });
+    const embers = Array.from({ length: 26 }, (_, i) => ({ a: (i/26)*Math.PI*2+(i%5)*0.19, r0: 0.12+(i%5)*0.14, spd: 0.35+(i%4)*0.18, vz: 0.8+(i%5)*0.28, sz: (i%3===0)?4:3 }));
+
+    function renderPierce(t) {
+      const TOTAL = 2.30;
+      let az = 0.14, ay = -1.38, apitch = 0, d1y = 0, d1Flash = 0, d1Hp = '6', d2y = 1.38, d2Flash = 0, d2Hp = '4';
+      let beamP = -1, hit1P = -1, hit2P = -1, pop1P = -1, pop2P = -1, shake = 0;
+
+      if (t < 0.24) { const u = easeOutCubic(t / 0.24); az = 0.14 + 0.72 * u; apitch = -0.20 * u; phaseTag.textContent = '长枪抬升瞄准'; }
+      else if (t < 0.36) { const u = (t - 0.24) / 0.12; az = 0.86; ay = -1.38 - 0.16 * u; apitch = -0.26; phaseTag.textContent = '短蓄力聚矛'; }
+      else if (t < 0.48) { const u = easeInOutQuad((t - 0.36) / 0.12); ay = -1.54 + 0.66 * u; az = 0.86 - 0.38 * u; apitch = -0.26 + 0.38 * u; beamP = u * 0.45; phaseTag.textContent = '猩红主矛突刺'; }
+      else if (t < 0.56) { ay = -0.88; az = 0.48; apitch = 0.12; beamP = 0.55; d1Flash = 1.0; d1Hp = '2'; hit1P = (t - 0.48) / 0.30; shake = 3.6; phaseTag.textContent = '前排定帧 (-4) · 贯通后排'; }
+      else {
+        const rt = t - 0.56, retU = clamp01(rt / 0.30);
+        ay = -0.88 * (1 - easeOutCubic(retU)) + (-1.38) * easeOutCubic(retU);
+        az = 0.48 * (1 - easeOutCubic(retU)) + 0.14 * easeOutCubic(retU);
+        apitch = 0.12 * (1 - easeOutCubic(retU)); beamP = clamp01(0.55 + rt / 0.24);
+        d1y = Math.sin(clamp01(rt / 0.24) * Math.PI) * 0.30; d1Flash = Math.max(0, 1 - rt / 0.18); d1Hp = '2';
+        hit1P = clamp01((t - 0.48) / 0.34); pop1P = clamp01(rt / 0.72);
+        if (rt >= 0.05) { const rt2 = rt - 0.05; d2y = 1.38 + Math.sin(clamp01(rt2 / 0.26) * Math.PI) * 0.28; d2Flash = Math.max(0, 1 - rt2 / 0.20); d2Hp = '2'; hit2P = clamp01(rt2 / 0.38); pop2P = clamp01(rt2 / 0.78); if (rt2 < 0.12) shake = 2.8; phaseTag.textContent = rt2 < 0.38 ? '暖金穿刺次级命中 (-2)' : '双格穿刺落定'; }
+      }
+
+      cam.state.shakeX = shake * Math.sin(t * 150); cam.state.shakeY = shake * Math.cos(t * 170);
+      const glows = [];
+      if (hit1P >= 0 && hit1P < 1) glows.push({ c: 0, r: 0, a: 1 - hit1P, fill: 'rgba(232,58,72,0.24)', stroke: 'rgba(255,126,136,0.92)' });
+      if (hit2P >= 0 && hit2P < 1) glows.push({ c: 0, r: 1, a: 1 - hit2P, fill: 'rgba(246,192,72,0.24)', stroke: 'rgba(255,228,136,0.92)' });
+      drawBoard(glows);
+
+      queueCard3D({ gx: 0, gy: d2y, gz: 0.14, art: '#3b4f66', atk: '3', hp: d2Hp, flash: d2Flash, flashCol: '255,228,136' });
+      queueCard3D({ gx: 0, gy: d1y, gz: 0.14, art: '#543844', atk: '3', hp: d1Hp, flash: d1Flash, flashCol: '255,134,142' });
+      queueCard3D({ gx: 0, gy: ay,  gz: az, pitchX: apitch, art: '#612d32', atk: '4', hp: '5' });
+
+      if (beamP > 0 && t < 0.88) {
+        const fade = t < 0.62 ? 1 : clamp01(1 - (t - 0.62) / 0.26), reachY = -0.72 + easeOutCubic(clamp01(beamP * 1.15)) * 2.65;
+        const pStart = project(0, -0.74, 0.38), pMid = project(0, Math.min(0.22, reachY), 0.30), pEnd = project(0, reachY, 0.28);
+        pushDraw(Math.min(pStart.vz, pEnd.vz) - 1, () => {
+          ctx.save(); ctx.globalAlpha = fade;
+          ctx.strokeStyle = 'rgba(236,56,74,0.82)'; ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(pStart.x, pStart.y); ctx.lineTo(pMid.x, pMid.y); ctx.stroke();
+          if (reachY > 0.20) { ctx.strokeStyle = 'rgba(248,194,72,0.84)'; ctx.lineWidth = 7; ctx.beginPath(); ctx.moveTo(pMid.x, pMid.y); ctx.lineTo(pEnd.x, pEnd.y); ctx.stroke(); }
+          ctx.strokeStyle = '#fff8dc'; ctx.lineWidth = 2.8; ctx.beginPath(); ctx.moveTo(pStart.x, pStart.y); ctx.lineTo(pEnd.x, pEnd.y); ctx.stroke();
+          ctx.restore();
+        });
+      }
+      if (hit1P >= 0 && hit1P < 1) {
+        const p = project(0, 0, 0.32);
+        pushDraw(p.vz - 1.5, () => { const a = 1 - hit1P, l = 14 + easeOutCubic(hit1P) * 24; ctx.strokeStyle = `rgba(255,86,102,${a.toFixed(2)})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(p.x - l, p.y - l * 0.5); ctx.lineTo(p.x + l, p.y + l * 0.5); ctx.moveTo(p.x + l * 0.8, p.y - l * 0.6); ctx.lineTo(p.x - l * 0.8, p.y + l * 0.6); ctx.stroke(); });
+      }
+      if (hit2P >= 0 && hit2P < 1) {
+        const rW = 0.35 + easeOutCubic(hit2P) * 0.65, pts = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return project(Math.cos(a) * rW, 1.38 + Math.sin(a) * rW, 0.26); });
+        pushDraw(project(0, 1.38, 0.26).vz - 1, () => drawPoly(pts, `rgba(255,206,92,${((1 - hit2P) * 0.24).toFixed(2)})`, `rgba(255,240,174,${(1 - hit2P).toFixed(2)})`, 2.0));
+      }
+      queuePopup(0, 0, 0.50, '-4', '#ff6472', pop1P);
+      queuePopup(0, 1.38, 0.50, '-2 穿刺', '#ffd872', pop2P);
+      flushQueue();
+      return TOTAL;
+    }
+
+    function renderBanner(t) {
+      const TOTAL = 2.55, riseU = clamp01(t / 0.42), waveU = t >= 0.40 ? clamp01((t - 0.40) / 0.64) : -1, linkU = t >= 0.52 ? clamp01((t - 0.52) / 0.48) : 0;
+      const buffed = t >= 0.76, buffPopU = buffed ? clamp01((t - 0.76) / 0.48) : 0;
+      const shake = (t >= 0.38 && t < 0.50) ? (1 - (t - 0.38) / 0.12) * 2.4 : 0;
+      cam.state.shakeX = shake * Math.sin(t * 140); cam.state.shakeY = shake * Math.cos(t * 160);
+
+      const glows = buffed ? [{ c: -1, r: 0, a: 0.6, fill: 'rgba(248,208,98,0.16)', stroke: 'rgba(255,234,154,0.78)' }, { c: 1, r: 0, a: 0.6, fill: 'rgba(248,208,98,0.16)', stroke: 'rgba(255,234,154,0.78)' }] : [];
+      drawBoard(glows);
+      if (waveU >= 0 && waveU < 1) {
+        const r = 0.35 + easeOutCubic(waveU) * 1.85, pts = Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * Math.PI * 2 + Math.PI / 8; return project(Math.cos(a) * r, Math.sin(a) * r * 0.92, 0.04); });
+        pushDraw(project(0, 0, 0.04).vz + 4, () => drawPoly(pts, `rgba(246,206,98,${((1-waveU)*0.16).toFixed(2)})`, `rgba(255,236,162,${((1-waveU)*0.92).toFixed(2)})`, 2.0));
+      }
+      if (linkU > 0.01) {
+        const fA = 0.46 + Math.sin(t * 5) * 0.14, pC = project(0, 0, 0.09), pL = project(-1.24 * easeOutCubic(linkU), 0, 0.09), pR = project(1.24 * easeOutCubic(linkU), 0, 0.09);
+        pushDraw(pC.vz + 3, () => { ctx.strokeStyle = `rgba(255,224,126,${fA.toFixed(2)})`; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(pL.x, pL.y); ctx.lineTo(pC.x, pC.y); ctx.lineTo(pR.x, pR.y); ctx.stroke(); ctx.strokeStyle = `rgba(255,250,222,${(fA*0.9).toFixed(2)})`; ctx.lineWidth = 1.2; ctx.stroke(); });
+      }
+      const allyBounce = buffed ? Math.sin(buffPopU * Math.PI) * 0.14 : 0, allyFlash = buffed ? Math.max(0, 1 - buffPopU * 2.1) * 0.72 : 0;
+      queueCard3D({ gx: -1.24, gy: 0, gz: 0.14 + allyBounce, art: '#355068', atk: buffed ? '4' : '3', hp: buffed ? '5' : '4', atkCol: buffed ? '#34a862' : '#cf7e22', hpCol: buffed ? '#34a862' : '#bf373f', flash: allyFlash, flashCol: '255,238,164' });
+      queueCard3D({ gx:  1.24, gy: 0, gz: 0.14 + allyBounce, art: '#3a5862', atk: buffed ? '3' : '2', hp: buffed ? '6' : '5', atkCol: buffed ? '#34a862' : '#cf7e22', hpCol: buffed ? '#34a862' : '#bf373f', flash: allyFlash, flashCol: '255,238,164' });
+
+      const pH = 0.04 + easeOutBack(riseU) * 0.22, bw = 0.44, bh = 0.48;
+      const pTop = [project(-bw,-bh,pH), project(bw,-bh,pH), project(bw,bh,pH), project(-bw,bh,pH)];
+      const pBot = [project(-bw,-bh,0.01), project(bw,-bh,0.01), project(bw,bh,0.01), project(-bw,bh,0.01)];
+      for (let i = 0; i < 4; i++) { const j = (i + 1) % 4, w = [pBot[i], pBot[j], pTop[j], pTop[i]]; pushDraw((w[0].vz+w[1].vz+w[2].vz+w[3].vz)*0.25, () => drawPoly(w, i%2===0?'#736e63':'#5e5a50', '#3d3a33', 1)); }
+      pushDraw(project(0, 0, pH).vz - 0.04, () => drawPoly(pTop, '#948e80', '#cfc6b2', 1.2));
+
+      const poleTopZ = pH + easeOutCubic(riseU) * 1.48;
+      pushDraw(project(0, 0, pH + 0.6).vz - 0.15, () => {
+        const bP = project(0, 0, pH), tP = project(0, 0, poleTopZ);
+        ctx.strokeStyle = '#f2d688'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(bP.x, bP.y); ctx.lineTo(tP.x, tP.y); ctx.stroke();
+        if (riseU > 0.35) { const wave = Math.sin(t * 6.5) * 0.07; drawPoly([project(0.02,0,poleTopZ-0.06), project(0.58,wave,poleTopZ-0.18), project(0.48,-wave,poleTopZ-0.38), project(0.60,wave,poleTopZ-0.58), project(0.02,0,poleTopZ-0.68)], '#c23a3f', '#f7d882', 1.4); }
+      });
+      if (buffed && buffPopU < 1) {
+        const a = 1 - buffPopU;
+        for (const ax of [-1.24, 1.24]) for (let k = 0; k < 2; k++) { const p = project(ax, 0, 0.36 + buffPopU * 0.65 + k * 0.24); pushDraw(p.vz - 1, () => { ctx.strokeStyle = `rgba(130,255,174,${a.toFixed(2)})`; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(p.x - 7, p.y + 4); ctx.lineTo(p.x, p.y - 3); ctx.lineTo(p.x + 7, p.y + 4); ctx.stroke(); }); }
+        queuePopup(-1.24, 0, 0.56, '+1/+1', '#8cffb4', buffPopU); queuePopup(1.24, 0, 0.56, '+1/+1', '#8cffb4', buffPopU);
+      }
+      phaseTag.textContent = t < 0.42 ? '石砖托举 · 立起军旗' : (buffed ? '战术光丝连结 · +1/+1' : '暖金光环波扩散');
+      flushQueue();
+      return TOTAL;
+    }
+
+    function renderLethal(t) {
+      const TOTAL = 2.95, g = host.gravity;
+      let shake = 0, vignette = 0, cardVis = true, cardFlash = 0, crackU = 0, shatterDt = -1, pillarU = -1;
+      if (t < 0.32) phaseTag.textContent = '敌方主将 · 危血 3 HP';
+      else if (t < 0.46) { vignette = 0.42; cardFlash = 0.92; shake = 5.0; phaseTag.textContent = '致命一击 · 0.14s 重定帧'; }
+      else if (t < 0.74) { crackU = clamp01((t - 0.46) / 0.28); vignette = 0.42; shake = 2.5 + crackU * 3.0; phaseTag.textContent = '主将牌面裂纹蔓延'; }
+      else { cardVis = false; shatterDt = t - 0.74; pillarU = clamp01(shatterDt / 1.45); vignette = 0.42 * (1 - clamp01(shatterDt / 1.05)); if (shatterDt < 0.22) shake = (1 - shatterDt / 0.22) * 5.8; phaseTag.textContent = shatterDt < 1.15 ? `10 片慢动作崩碎 (g=${g})` : 'VICTORY · 对局收束'; }
+
+      cam.state.shakeX = shake * Math.sin(t * 140); cam.state.shakeY = shake * Math.cos(t * 165);
+      const warnA = t < 0.32 ? (0.4 + Math.sin(t * 14) * 0.35) : (shatterDt >= 0 ? Math.max(0, 1 - shatterDt * 0.8) : 0.9);
+      drawBoard([{ c: 0, r: 0, a: warnA, fill: shatterDt >= 0 ? `rgba(255,206,98,${(warnA*0.22).toFixed(2)})` : `rgba(220,48,62,${(warnA*0.22).toFixed(2)})`, stroke: shatterDt >= 0 ? `rgba(255,240,178,${warnA.toFixed(2)})` : `rgba(255,96,108,${warnA.toFixed(2)})` }]);
+      if (cardVis) queueCard3D({ gx: 0, gy: 0, gz: 0.16, art: '#5c1f29', frameCol: '#e0ae48', rimCol: '#fff2ba', atk: '5', hp: t < 0.32 ? '3' : '0', flash: cardFlash, flashCol: '255,232,174', crown: true, scaleXY: 1.14, crackU });
+
+      if (pillarU >= 0 && pillarU < 1) {
+        const pa = Math.sin(clamp01(pillarU * 1.2) * Math.PI), pB = project(0, 0, 0.12), pT = project(0, 0, 4.6);
+        pushDraw(pB.vz - 0.5, () => {
+          ctx.strokeStyle = `rgba(255,204,88,${(pa*0.28).toFixed(2)})`; ctx.lineWidth = 44 * pa; ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(255,250,224,${(pa*0.72).toFixed(2)})`; ctx.lineWidth = 14 * pa; ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
+        });
+        const r1 = 0.40 + easeOutCubic(pillarU) * 1.95, r2 = 0.25 + easeOutCubic(clamp01(pillarU * 1.35)) * 1.25, aW = 1 - pillarU;
+        const pts1 = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return project(Math.cos(a) * r1, Math.sin(a) * r1, 0.05); });
+        const pts2 = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return project(Math.cos(a) * r2, Math.sin(a) * r2, 0.06); });
+        pushDraw(project(0, 0, 0.05).vz + 2, () => { drawPoly(pts1, null, `rgba(255,214,110,${(aW*0.92).toFixed(2)})`, 2.2); drawPoly(pts2, null, `rgba(255,118,96,${(aW*0.85).toFixed(2)})`, 1.8); });
+      }
+      if (shatterDt >= 0 && shatterDt < 1.55) {
+        const dtS = shatterDt * 0.58, a = clamp01(1 - Math.max(0, (shatterDt - 0.65) / 0.85));
+        for (const sh of genShards) {
+          const p = project(sh.vx * dtS * 1.35, sh.vy * dtS * 1.35, Math.max(0.05, 0.24 + sh.vz0 * dtS - 0.5 * g * dtS * dtS));
+          pushDraw(p.vz, () => { ctx.save(); ctx.globalAlpha = a; const pw = sh.w * p.s * 0.55, ph = sh.h * p.s * 0.55; pxRect(p.x-pw/2, p.y-ph/2, pw, ph, sh.c); ctx.strokeStyle = '#ffdf88'; ctx.lineWidth = 1.4; ctx.strokeRect(Math.round(p.x-pw/2), Math.round(p.y-ph/2), Math.max(3, Math.round(pw)), Math.max(3, Math.round(ph))); ctx.restore(); });
+        }
+        for (const e of embers) { const ep = project(Math.cos(e.a)*(e.r0+dtS*1.4*e.spd), Math.sin(e.a)*(e.r0+dtS*1.4*e.spd), 0.14+dtS*2.1*e.vz); pushDraw(ep.vz - 0.5, () => pxRect(ep.x, ep.y, e.sz, e.sz, `rgba(255,${Math.round(230-dtS*110)},92,${a.toFixed(2)})`)); }
+      }
+      flushQueue();
+      if (vignette > 0.01) {
+        const grd = ctx.createRadialGradient(W*0.5, H*0.54, 60, W*0.5, H*0.54, W*0.65);
+        grd.addColorStop(0, 'rgba(0,0,0,0)'); grd.addColorStop(1, `rgba(8,10,14,${vignette.toFixed(2)})`);
+        ctx.fillStyle = grd; ctx.fillRect(0, 0, W, H);
+      }
+      return TOTAL;
+    }
+
+    function updateUI() {
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+      const notes = {
+        pierce: '长枪穿刺双格：对齐 0.2.0 穿刺——猩红主光矛贯通前排（-4），错峰 0.05s 暖金贯通次级后排（-2）',
+        banner: '军旗光环增幅：石砖托举立起 3D 军旗 → 暖金八角光环扩散 → 战术光丝连结友军并弹出 +1/+1',
+        lethal: '主将终局击破：0.14s 重定帧 + 暗角聚焦 → 金红裂纹蔓延 → 10 片慢动作重力崩碎与终局光柱'
+      };
+      hudTag.textContent = notes[mode] || notes.pierce;
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+      simTime += dt * host.timeScale;
+      cam.update(); ctx.clearRect(0, 0, W, H);
+      let total = 2.4;
+      if (mode === 'pierce') total = renderPierce(simTime);
+      else if (mode === 'banner') total = renderBanner(simTime);
+      else total = renderLethal(simTime);
+      if (host.autoLoop && simTime > total) simTime = 0;
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      requestAnimationFrame(render);
+    }
+
+    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateUI(); }));
+    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateUI(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateUI(); });
+    updateUI();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

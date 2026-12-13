@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 法术实体牌 3D 飞行预览</title>
+  <script src="stage_runtime.js"></script>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <button data-style="arc" class="style-btn">A · 侧倾抛弧 + 悬停</button>
+        <button data-style="swoop" class="style-btn">B · 疾掠俯冲快释</button>
+        <button data-style="ritual" class="style-btn">C · 凌空竖立展开</button>
+      </div>
+      <div class="pw-grp">
+        <button id="btn-cast">▶ 重播</button>
+        <button id="btn-loop" class="on">⇄ 连播</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">CARD FLIGHT</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const phaseTag = document.getElementById('phase-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    let simTime = 0, lastNow = performance.now(), targetCell = { col: 3, row: 3 };
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => updateButtons(),
+      onReplay: () => { simTime = 0; },
+      onCam: (preset) => cam.setPreset(preset)
+    });
+
+    let style = host.params.style || 'arc';
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: 0.0, pitch: 0.72, dist: 9.0, targetZ: 0.35, fovScale: 1.42, centerY: 0.56,
+      onClick: (sx, sy) => { targetCell = pickCell(sx, sy); simTime = 0; }
+    });
+
+    const NX = 10, NY = 14, grid = [];
+    for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) { const h = Math.sin(x * 91.3 + y * 217.7) * 43758.5453; grid.push({ x, y, r: h - Math.floor(h), v: y / (NY - 1) }); }
+
+    function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function easeOutQuart(x) { return 1 - Math.pow(1 - x, 4); }
+    function project(gx, gy, gz = 0) { return cam.project(gx, gy, gz); }
+    function cellCenter(col, row) { return { gx: (col - 2) * 1.04, gy: (row - 2) * 1.18 }; }
+    function pickCell(sx, sy) {
+      let best = { col: 3, row: 3, d: 1e9 };
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const cc = cellCenter(c, r), p = project(cc.gx, cc.gy, 0.08), d = Math.hypot(p.x - sx, p.y - sy); if (d < best.d) best = { col: c, row: r, d }; }
+      return best;
+    }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+
+    function drawBoard() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#202b32'); bg.addColorStop(1, '#364a3e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      drawPoly([project(-3.55,-3.1,-0.08), project(3.55,-3.1,-0.08), project(3.55,3.1,-0.08), project(-3.55,3.1,-0.08)], '#c6bc9f', '#8e846c');
+      const tiles = [];
+      for (let r = 0; r < 5; r++) for (let c = 0; c < 5; c++) { const cc = cellCenter(c, r); tiles.push({ r, c, gx: cc.gx, gy: cc.gy, vz: project(cc.gx, cc.gy, 0).vz }); }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.48, hh = 0.55, isT = tl.c === targetCell.col && tl.r === targetCell.row;
+        drawPoly([project(tl.gx-hw,tl.gy-hh,0), project(tl.gx+hw,tl.gy-hh,0), project(tl.gx+hw,tl.gy+hh,0), project(tl.gx-hw,tl.gy+hh,0)], (tl.r + tl.c) % 2 === 0 ? '#3f4c58' : '#3a4652', isT ? '#f2c15a' : '#29323b', isT ? 1.6 : 1);
+      }
+      drawPoly([project(-2.62,-2.96,0.01), project(2.62,-2.96,0.01), project(2.62,2.96,0.01), project(-2.62,2.96,0.01)], null, '#c9a45c');
+    }
+
+    function transformCardPt(lx, ly, lz, pose) {
+      const { gx, gy, gz, pitch = 0, bank = 0, yaw = 0 } = pose;
+      const cb = Math.cos(bank), sb = Math.sin(bank), x1 = lx*cb + lz*sb, y1 = ly, z1 = -lx*sb + lz*cb;
+      const cp = Math.cos(pitch), sp = Math.sin(pitch), x2 = x1, y2 = y1*cp - z1*sp, z2 = y1*sp + z1*cp;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      return project(gx + (x2*cy - y2*sy), gy + (x2*sy + y2*cy), gz + z2);
+    }
+
+    function drawFlyingSpellCard(pose, opts = {}) {
+      const { flash = 0, dissolve = 0, glowRing = 0 } = opts;
+      if (dissolve >= 0.98) return;
+      const hw = 0.46, hh = 0.58, thick = 0.09;
+      const shA = clamp01(0.38 - pose.gz * 0.14) * (1 - dissolve), shS = 0.92 + pose.gz * 0.12;
+      drawPoly([project(pose.gx-hw*shS,pose.gy-hh*shS,0.02), project(pose.gx+hw*shS,pose.gy-hh*shS,0.02), project(pose.gx+hw*shS,pose.gy+hh*shS,0.02), project(pose.gx-hw*shS,pose.gy+hh*shS,0.02)], `rgba(10,14,20,${shA.toFixed(2)})`, null);
+
+      const pt = (lx, ly, lz) => transformCardPt(lx, ly, lz, pose);
+      if (dissolve <= 0.02) {
+        drawPoly([pt(-hw,-hh,-thick), pt(hw,-hh,-thick), pt(hw,-hh,0), pt(-hw,-hh,0)], '#6e5022', null);
+        drawPoly([pt(hw,-hh,-thick), pt(hw,hh,-thick), pt(hw,hh,0), pt(hw,-hh,0)], '#563e1a', null);
+        drawPoly([pt(-hw,-hh,-thick), pt(-hw,hh,-thick), pt(-hw,hh,0), pt(-hw,-hh,0)], '#7d5c29', null);
+        drawPoly([pt(-hw,-hh,0), pt(hw,-hh,0), pt(hw,hh,0), pt(-hw,hh,0)], '#d4a64a', '#fff0b2', 1.5);
+        drawPoly([pt(-hw*0.8,-hh*0.82,0.01), pt(hw*0.8,-hh*0.82,0.01), pt(hw*0.8,hh*0.82,0.01), pt(-hw*0.8,hh*0.82,0.01)], '#2e2b54', '#5c431d', 1);
+        drawPoly([pt(0,0.28,0.02), pt(0.20,0,0.02), pt(0,-0.28,0.02), pt(-0.20,0,0.02)], '#4ee2d2', '#e0ffff', 1);
+        const gem = pt(0, hh * 0.88, 0.02); pxRect(gem.x - 2, gem.y - 1.5, 4, 3, '#ff9838');
+        if (flash > 0.01) drawPoly([pt(-hw,-hh,0.03), pt(hw,-hh,0.03), pt(hw,hh,0.03), pt(-hw,hh,0.03)], `rgba(255,248,216,${(flash*0.82).toFixed(2)})`, null);
+      } else {
+        const line = dissolve * 1.18;
+        for (const c of grid) {
+          const val = c.v + (c.r - 0.5) * 0.16; if (val < line - 0.14) continue;
+          const u0 = -hw + (c.x / NX)*(hw*2), u1 = -hw + ((c.x+1)/NX)*(hw*2), v0 = -hh + (c.y/NY)*(hh*2), v1 = -hh + ((c.y+1)/NY)*(hh*2);
+          const isFrame = c.x === 0 || c.x === NX - 1 || c.y === 0 || c.y === NY - 1;
+          drawPoly([pt(u0,v0,0), pt(u1,v0,0), pt(u1,v1,0), pt(u0,v1,0)], val < line ? '#ffe89c' : (isFrame ? '#d4a64a' : '#353162'), null);
+        }
+      }
+      if (glowRing > 0.02) {
+        const r = 0.52 + easeOutCubic(glowRing) * 0.65, a = 1 - glowRing;
+        drawPoly([project(pose.gx,pose.gy-r,pose.gz), project(pose.gx+r,pose.gy,pose.gz), project(pose.gx,pose.gy+r,pose.gz), project(pose.gx-r,pose.gy,pose.gz)], `rgba(78,226,210,${(a*0.16).toFixed(2)})`, `rgba(255,242,188,${a.toFixed(2)})`, 1.6);
+      }
+    }
+
+    function drawFlightWake(points) {
+      for (let i = 1; i < points.length; i++) {
+        const frac = i / points.length, p0 = project(points[i-1].gx, points[i-1].gy, points[i-1].gz), p1 = project(points[i].gx, points[i].gy, points[i].gz);
+        ctx.strokeStyle = `rgba(248,222,142,${(frac*0.48).toFixed(2)})`; ctx.lineWidth = 1.2 + frac * 1.6;
+        ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+      }
+    }
+
+    function sampleArcPose(s, e, u) {
+      const midX = (s.gx + e.gx) * 0.5 + (e.gx >= s.gx ? -0.65 : 0.65), midY = (s.gy + e.gy) * 0.5, mu = 1 - u;
+      const gx = mu*mu*s.gx + 2*mu*u*midX + u*u*e.gx, gy = mu*mu*s.gy + 2*mu*u*midY + u*u*e.gy;
+      const gz = 0.55*mu + 1.28*u + Math.sin(u*Math.PI)*0.76, bankDir = (e.gx >= s.gx ? 1 : -1);
+      return { gx, gy, gz, pitch: 0.95*(1-u) + 0.58*u, bank: Math.sin(u*Math.PI)*0.48*bankDir, yaw: Math.sin(u*Math.PI)*-0.22*bankDir };
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+      simTime += dt * host.timeScale;
+      const T_FLY = style === 'swoop' ? 0.30 : 0.42, T_BEAT = style === 'swoop' ? 0.18 : (style === 'ritual' ? 0.44 : 0.34), T_EXIT = 0.32, T_HOLD = 0.65;
+      const TOTAL = T_FLY + T_BEAT + T_EXIT + T_HOLD;
+      if (host.autoLoop && simTime > TOTAL) simTime = 0;
+      const elapsed = simTime;
+
+      cam.update(); ctx.clearRect(0, 0, W, H);
+      drawBoard();
+
+      const handOrigin = { gx: 0.0, gy: -3.25 }, tgt = cellCenter(targetCell.col, targetCell.row);
+      const castDest = style === 'ritual' ? { gx: tgt.gx * 0.45, gy: tgt.gy * 0.45 } : { gx: tgt.gx, gy: tgt.gy - 0.15 };
+      let pose = null, flash = 0, dissolve = 0, glowRing = 0, wake = [];
+
+      if (elapsed < T_FLY) {
+        const u = easeOutQuart(clamp01(elapsed / T_FLY));
+        phaseTag.textContent = '1 · 弧线起飞';
+        if (style === 'arc') {
+          pose = sampleArcPose(handOrigin, castDest, u);
+          for (let k = 0; k <= 8; k++) wake.push(sampleArcPose(handOrigin, castDest, Math.max(0, u - (8 - k) * 0.04)));
+        } else if (style === 'swoop') {
+          const pS = sampleArcPose(handOrigin, castDest, u);
+          pose = { ...pS, gz: 0.45 + Math.sin(u*Math.PI)*0.55 + 0.35*u, pitch: 0.35 + 0.45*(1-u), bank: Math.sin(u*Math.PI)*0.72*(castDest.gx>=0?1:-1) };
+          for (let k = 0; k <= 8; k++) { const ku = Math.max(0, u - (8-k)*0.045), kp = sampleArcPose(handOrigin, castDest, ku); wake.push({ ...kp, gz: 0.45 + Math.sin(ku*Math.PI)*0.55 + 0.35*ku }); }
+        } else {
+          pose = { gx: handOrigin.gx + (castDest.gx - handOrigin.gx)*u, gy: handOrigin.gy + (castDest.gy - handOrigin.gy)*u, gz: 0.50 + u*0.95 + Math.sin(u*Math.PI)*0.28, pitch: 1.18, bank: Math.sin(u*Math.PI)*0.16, yaw: 0 };
+        }
+      } else if (elapsed < T_FLY + T_BEAT) {
+        const u = clamp01((elapsed - T_FLY) / T_BEAT);
+        phaseTag.textContent = '2 · 悬停释能'; glowRing = u; flash = Math.sin(u * Math.PI) * 0.75;
+        if (style === 'arc') pose = { gx: castDest.gx, gy: castDest.gy, gz: 1.28 + Math.sin(u*Math.PI)*0.12, pitch: 0.58 - Math.sin(u*Math.PI)*0.14, bank: 0, yaw: 0 };
+        else if (style === 'swoop') pose = { gx: castDest.gx, gy: castDest.gy, gz: 0.80 - Math.sin(u*Math.PI)*0.22, pitch: 0.12, bank: 0, yaw: 0 };
+        else pose = { gx: castDest.gx, gy: castDest.gy, gz: 1.45 + Math.sin(u*Math.PI)*0.10, pitch: 1.18, bank: 0, yaw: 0 };
+      } else if (elapsed < T_FLY + T_BEAT + T_EXIT) {
+        const u = clamp01((elapsed - T_FLY - T_BEAT) / T_EXIT);
+        phaseTag.textContent = '3 · 晶焰消散'; dissolve = easeOutCubic(u);
+        const bZ = style === 'swoop' ? 0.80 : (style === 'ritual' ? 1.45 : 1.28), bP = style === 'swoop' ? 0.12 : (style === 'ritual' ? 1.18 : 0.58);
+        pose = { gx: castDest.gx + (style==='swoop'?u*0.28:0), gy: castDest.gy + (style==='swoop'?u*0.35:0), gz: bZ + u*0.22, pitch: bP, bank: 0, yaw: 0 };
+      } else phaseTag.textContent = 'DONE';
+
+      if (wake.length > 1) drawFlightWake(wake);
+      if (pose) drawFlyingSpellCard(pose, { flash, dissolve, glowRing });
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      requestAnimationFrame(render);
+    }
+
+    function updateButtons() {
+      document.querySelectorAll('.style-btn').forEach(b => b.classList.toggle('active', b.dataset.style === style));
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+      if (style === 'arc') hudTag.textContent = 'A · 侧倾抛弧 + 亮牌悬停（单击棋盘换目标格 · 拖拽旋转 3D 视角）';
+      else if (style === 'swoop') hudTag.textContent = 'B · 疾掠俯冲快释：大倾角切入目标正上方 → 干脆下压触发';
+      else hudTag.textContent = 'C · 凌空竖立展开：牌面竖起朝向镜头悬空吟唱释能';
+    }
+    document.querySelectorAll('.style-btn').forEach(b => b.addEventListener('click', () => { style = b.dataset.style; simTime = 0; updateButtons(); }));
+    document.getElementById('btn-cast').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateButtons(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateButtons(); });
+    updateButtons();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

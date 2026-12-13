@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 浮空单层圣盾 3D 预览</title>
+  <script src="stage_runtime.js"></script>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <button data-shape="oct" class="shape-btn">A · 切角竖盾</button>
+        <button data-shape="hex" class="shape-btn">B · 六角晶盾</button>
+      </div>
+      <div class="pw-grp">
+        <button id="btn-apply">✦ 展开护板</button>
+        <button id="btn-break">🛡 格挡破碎</button>
+        <button id="btn-loop" class="on">⇄ 连播</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">FLOATING PLATE</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const phaseTag = document.getElementById('phase-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    let simTime = 0, lastNow = performance.now();
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => updateButtons(),
+      onReplay: () => { simTime = 0; },
+      onCam: (preset) => cam.setPreset(preset)
+    });
+
+    let shape = host.params.shape || 'oct';
+    const lockedAction = host.params.action || null;
+    let action = lockedAction || 'apply';
+    const DUR = 0.72, HOLD = 1.20;
+
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: 0.34, pitch: 0.54, dist: 4.8, targetZ: 0.24, fovScale: 1.42, centerY: 0.57,
+      onClick: () => { simTime = 0; }
+    });
+
+    const goldShards = Array.from({ length: 16 }, (_, i) => {
+      const a = (i / 16) * Math.PI * 2 + (i % 3) * 0.19;
+      return { a, dist0: 0.16 + (i % 4) * 0.15, vx: Math.cos(a) * (1.8 + (i % 3) * 0.45), vy: Math.sin(a) * (1.8 + (i % 3) * 0.45), vz0: 4.4 + (i % 4) * 1.0, sz: (i % 3 === 0) ? 0.17 : 0.10, rot: (i % 2 === 0 ? 1 : -1) * (1.8 + (i % 3) * 0.65) };
+    });
+
+    function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+    function project(x, y, z) { return cam.project(x, y, z); }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+
+    function drawBaseTile(glow) {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#1e2730'); bg.addColorStop(1, '#2b3640');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      const tiles = [];
+      for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++) { const cx = c * 1.66, cy = r * 1.90; tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz }); }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.78, hh = 0.89;
+        const q = [project(tl.cx-hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy+hh,0), project(tl.cx-hw,tl.cy+hh,0)];
+        const isCenter = tl.r === 0 && tl.c === 0;
+        drawPoly(q, isCenter ? '#42505d' : '#394551', '#262f37', 1);
+        if (isCenter && glow > 0.01) drawPoly(q, `rgba(248,206,92,${(glow*0.12).toFixed(2)})`, `rgba(255,228,138,${(glow*0.65).toFixed(2)})`, 1.4);
+      }
+    }
+
+    function drawCard() {
+      const hw = 0.62, hh = 0.76, z0 = 0.02, z1 = 0.15;
+      drawPoly([project(-hw*1.04,-hh*1.04,0.01), project(hw*1.04,-hh*1.04,0.01), project(hw*1.04,hh*1.04,0.01), project(-hw*1.04,hh*1.04,0.01)], 'rgba(10,14,20,0.38)', null);
+      const walls = [
+        { pts: [project(-hw,-hh,z0), project(hw,-hh,z0), project(hw,-hh,z1), project(-hw,-hh,z1)], col: '#785725' },
+        { pts: [project(hw,-hh,z0), project(hw,hh,z0), project(hw,hh,z1), project(hw,-hh,z1)], col: '#5c421c' },
+        { pts: [project(hw,hh,z0), project(-hw,hh,z0), project(-hw,hh,z1), project(hw,hh,z1)], col: '#4f3817' },
+        { pts: [project(-hw,hh,z0), project(-hw,-hh,z0), project(-hw,-hh,z1), project(-hw,hh,z1)], col: '#8a662c' },
+      ];
+      walls.sort((a, b) => (b.pts[0].vz+b.pts[1].vz) - (a.pts[0].vz+a.pts[1].vz));
+      for (const w of walls) drawPoly(w.pts, w.col, '#3d2c12', 0.8);
+
+      drawPoly([project(-hw,-hh,z1), project(hw,-hh,z1), project(hw,hh,z1), project(-hw,hh,z1)], '#c79b44', '#f7df94', 1.4);
+      drawPoly([project(-hw*0.82,-hh*0.84,z1+0.01), project(hw*0.82,-hh*0.84,z1+0.01), project(hw*0.82,hh*0.84,z1+0.01), project(-hw*0.82,hh*0.84,z1+0.01)], '#33465f', '#5c431d', 1);
+      drawPoly([project(-0.34,-0.42,z1+0.02), project(0.34,-0.42,z1+0.02), project(0.22,0.16,z1+0.02), project(-0.22,0.16,z1+0.02)], '#3a5d82', null);
+      drawPoly([project(-0.16,0.14,z1+0.02), project(0.16,0.14,z1+0.02), project(0.10,0.44,z1+0.02), project(-0.10,0.44,z1+0.02)], '#f2dfba', null);
+      const bl = project(-hw*0.72,-hh*0.72,z1+0.03), br = project(hw*0.72,-hh*0.72,z1+0.03);
+      pxRect(bl.x-6, bl.y-6, 12, 12, '#cf7e22'); pxRect(bl.x-2, bl.y-4, 4, 8, '#fff');
+      pxRect(br.x-6, br.y-6, 12, 12, '#bf373f'); pxRect(br.x-2, br.y-4, 4, 8, '#fff');
+    }
+
+    function getPlateVerts(scale) {
+      if (shape === 'oct') {
+        const hw = 0.68 * scale, hh = 0.82 * scale;
+        return [[-0.64*hw,-hh],[0.64*hw,-hh],[hw,-0.68*hh],[hw,0.68*hh],[0.64*hw,hh],[-0.64*hw,hh],[-hw,0.68*hh],[-hw,-0.68*hh]];
+      }
+      const hw = 0.70 * scale, hh = 0.82 * scale;
+      return [[0,-hh],[0.96*hw,-0.48*hh],[0.96*hw,0.48*hh],[0,hh],[-0.96*hw,0.48*hh],[-0.96*hw,-0.48*hh]];
+    }
+
+    function drawFloatingSinglePlate(grow, impactP, time) {
+      if (grow <= 0.02) return;
+      const hoverBob = Math.sin(time * 2.2) * 0.024, recoil = impactP > 0 ? Math.sin(impactP * Math.PI) * 0.09 : 0;
+      const zBot = 0.38 + (1 - grow) * 0.22 + hoverBob - recoil, thick = 0.09, zTop = zBot + thick;
+      const pts2D = getPlateVerts(0.45 + 0.55 * grow), inner2D = getPlateVerts((0.45 + 0.55 * grow) * 0.74);
+
+      drawPoly(pts2D.map(([x, y]) => project(x, y, 0.165)), `rgba(248,212,108,${(0.14*grow + impactP*0.25).toFixed(2)})`, null);
+      const bot = pts2D.map(([x, y]) => project(x, y, zBot)), top = pts2D.map(([x, y]) => project(x, y, zTop));
+      const innerTop = inner2D.map(([x, y]) => project(x, y, zTop + 0.015));
+
+      const walls = [], N = pts2D.length;
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N, wPts = [bot[i], bot[j], top[j], top[i]];
+        const depth = (wPts[0].vz + wPts[1].vz + wPts[2].vz + wPts[3].vz) * 0.25;
+        walls.push({ pts: wPts, depth, lit: (i === 0 || i === N - 1 || i === N - 2) });
+      }
+      walls.sort((a, b) => b.depth - a.depth);
+      for (const w of walls) {
+        const a = (w.lit ? 0.56 : 0.44) + impactP * 0.32;
+        drawPoly(w.pts, w.lit ? `rgba(246,198,86,${clamp01(a).toFixed(2)})` : `rgba(184,128,36,${clamp01(a).toFixed(2)})`, `rgba(255,240,178,${(0.75*grow).toFixed(2)})`, 1);
+      }
+
+      drawPoly(top, `rgba(255,224,122,${clamp01((0.24 + impactP*0.42)*grow).toFixed(2)})`, `rgba(255,248,206,${(0.95*grow).toFixed(2)})`, 1.4);
+      drawPoly(innerTop, `rgba(255,242,184,${(0.10 + impactP*0.28).toFixed(2)})`, `rgba(255,246,200,${(0.58*grow).toFixed(2)})`, 1);
+      drawPoly([project(-0.48*grow,0.52*grow,zTop+0.01), project(-0.22*grow,0.52*grow,zTop+0.01), project(0.48*grow,-0.52*grow,zTop+0.01), project(0.22*grow,-0.52*grow,zTop+0.01)], `rgba(255,253,232,${(0.28*grow).toFixed(2)})`, null);
+
+      if (impactP > 0.15) {
+        ctx.strokeStyle = `rgba(255,254,238,${clamp01(impactP*1.2).toFixed(2)})`; ctx.lineWidth = 1.8;
+        const c1 = project(-0.45,0.55,zTop+0.02), c2 = project(0.04,0.05,zTop+0.02), c3 = project(0.46,-0.52,zTop+0.02), c4 = project(-0.44,-0.32,zTop+0.02);
+        ctx.beginPath(); ctx.moveTo(c1.x,c1.y); ctx.lineTo(c2.x,c2.y); ctx.lineTo(c3.x,c3.y); ctx.moveTo(c2.x,c2.y); ctx.lineTo(c4.x,c4.y); ctx.stroke();
+      }
+    }
+
+    function drawGoldShatter(flyT, flyP) {
+      if (flyP <= 0 || flyP >= 1) return;
+      ctx.save(); ctx.globalAlpha = 1 - flyP * flyP;
+      for (const sh of goldShards) {
+        const x = Math.cos(sh.a) * sh.dist0 + sh.vx * flyT * 0.65;
+        const y = Math.sin(sh.a) * sh.dist0 * 1.15 + sh.vy * flyT * 0.65;
+        const z = Math.max(0.03, 0.42 + sh.vz0 * flyT - 0.5 * host.gravity * flyT * flyT);
+        const ang = sh.rot * flyT * 1.9, ca = Math.cos(ang), sa = Math.sin(ang), s = sh.sz;
+        const dia = [[0,s*1.3],[s*0.8,0],[0,-s*1.3],[-s*0.8,0]].map(([lx, ly]) => project(x + lx*ca - ly*sa, y + lx*sa + ly*ca, z));
+        drawPoly(dia, 'rgba(252,214,104,0.90)', '#fffbe0', 1.1);
+      }
+      ctx.restore();
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+      simTime += dt * host.timeScale;
+      if (host.autoLoop && simTime > DUR + HOLD) {
+        if (!lockedAction) action = (action === 'apply') ? 'break' : 'apply';
+        simTime = 0;
+      }
+      const p = clamp01(simTime / DUR), isApply = action === 'apply';
+      cam.update(); ctx.clearRect(0, 0, W, H);
+
+      phaseTag.textContent = isApply ? 'PLATE ON · 浮空展开' : 'BLOCKED · 格挡碎裂';
+      hudTag.textContent = (shape === 'oct' ? '切角竖盾' : '六角晶盾') + (isApply ? '浮空单层展开（可切贴地侧视观察净空与厚度）' : '受击微沉吃住冲击 → 碎裂飞散（下方卡牌 0 伤）');
+
+      const baseGlow = isApply ? easeOutCubic(p) : (p < 0.34 ? 1.0 : Math.max(0, 1 - (p - 0.34) * 3));
+      drawBaseTile(baseGlow);
+      drawCard();
+
+      const impactP = isApply ? 0 : clamp01(p / 0.34);
+      const flyT = isApply ? 0 : Math.max(0, simTime - DUR * 0.34);
+      const burstP = isApply ? 0 : clamp01(flyT / (DUR * 0.66));
+      const grow = isApply ? easeOutBack(p) : 1.0;
+
+      if (burstP <= 0) drawFloatingSinglePlate(grow, impactP, now / 1000);
+      else drawGoldShatter(flyT, burstP);
+
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      requestAnimationFrame(render);
+    }
+
+    function updateButtons() {
+      document.querySelectorAll('.shape-btn').forEach(b => b.classList.toggle('active', b.dataset.shape === shape));
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+    }
+    document.querySelectorAll('.shape-btn').forEach(b => b.addEventListener('click', () => { shape = b.dataset.shape; simTime = 0; updateButtons(); }));
+    document.getElementById('btn-apply').addEventListener('click', () => { host.autoLoop = false; action = 'apply'; simTime = 0; updateButtons(); });
+    document.getElementById('btn-break').addEventListener('click', () => { host.autoLoop = false; action = 'break'; simTime = 0; updateButtons(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateButtons(); });
+    updateButtons();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
