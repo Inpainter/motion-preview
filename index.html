@@ -138,10 +138,10 @@
     <aside class="sidebar">
       <div class="side-head">
         <h1>Passwatch · 动效检阅台</h1>
-        <div class="meta">单级拆分 49 项 · 统一 4:3 · ↑↓ 切项</div>
+        <div class="meta">单级拆分 51 项 · 统一 4:3 · ↑↓ 切项</div>
       </div>
       <div class="search-wrap">
-        <input id="search" class="search-input" type="text" placeholder="筛选动画名称（如：冻结 / 龙息 / 穿刺）..." />
+        <input id="search" class="search-input" type="text" placeholder="筛选动画名称（如：冻结 / 回复 / 穿刺）..." />
       </div>
       <nav id="list" class="list"></nav>
     </aside>
@@ -303,9 +303,16 @@
       {
         title: '十一 · 战术穿刺 / 军旗 / 终局',
         items: [
-          { name: '战术 · 长枪穿刺双格', src: 'previews/tactical_combat_preview.html#embed=1&mode=pierce', note: '主光矛击中前排并调用「下方冲力抛翻」模块将其 360° 掀起翻转落地，暖金光矛贯通后排（-2）' },
+          { name: '战术 · 长枪穿刺双格', src: 'previews/tactical_combat_preview.html#embed=1&mode=pierce', note: '第一段猛刺将前排挑飞 360° 翻转腾空，攻击者实体顺势穿过前排格直接撞击后排目标（-2 穿刺）' },
           { name: '战术 · 军旗光环增幅', src: 'previews/tactical_combat_preview.html#embed=1&mode=banner', note: '石砖托举立起 3D 军旗 → 暖金八角光环扩散 → 战术光丝连结友军 +1/+1' },
           { name: '终局 · 主将 10 片慢动作崩碎', src: 'previews/tactical_combat_preview.html#embed=1&mode=lethal', note: '0.14s 重定帧 + 暗角聚焦 → 金红裂纹蔓延 → 10 片厚边慢动作崩碎与金色终局光柱' },
+        ]
+      },
+      {
+        title: '十二 · 获得回复效果',
+        items: [
+          { name: '回复 · 自身直接回复', src: 'previews/heal_vfx_preview.html#embed=1&mode=self', note: '翠金地面八角回春波 + 卡牌轻浮闪翠白 + 14 颗像素十字星屑升腾 + 血量刷新跳字 +3' },
+          { name: '回复 · 指向治疗灌注', src: 'previews/heal_vfx_preview.html#embed=1&mode=cast', note: '尾淡头浓翠金治疗光弧灌注目标格 → 柔和圣光幕落 + 翠金回春波与像素十字升腾 +4' },
         ]
       }
     ];
