@@ -359,8 +359,8 @@
     function renderBanner(t) {
       const TOTAL = 2.55, riseU = clamp01(t / 0.42), waveU = t >= 0.40 ? clamp01((t - 0.40) / 0.64) : -1, linkU = t >= 0.52 ? clamp01((t - 0.52) / 0.48) : 0;
       const buffed = t >= 0.76, buffPopU = buffed ? clamp01((t - 0.76) / 0.48) : 0;
-      const shake = (t >= 0.38 && t < 0.50) ? (1 - (t - 0.38) / 0.12) * 2.4 : 0;
-      cam.state.shakeX = shake * Math.sin(t * 140); cam.state.shakeY = shake * Math.cos(t * 160);
+      // Keep the recipients anchored, even after switching from an impact preview.
+      cam.state.shakeX = 0; cam.state.shakeY = 0;
 
       const glows = buffed ? [{ c: -1, r: 0, a: 0.6, fill: 'rgba(248,208,98,0.16)', stroke: 'rgba(255,234,154,0.78)' }, { c: 1, r: 0, a: 0.6, fill: 'rgba(248,208,98,0.16)', stroke: 'rgba(255,234,154,0.78)' }] : [];
       drawBoard(glows);
@@ -372,9 +372,9 @@
         const fA = 0.46 + Math.sin(t * 5) * 0.14, pC = project(0, 0, 0.09), pL = project(-1.24 * easeOutCubic(linkU), 0, 0.09), pR = project(1.24 * easeOutCubic(linkU), 0, 0.09);
         pushDraw(pC.vz + 3, () => { ctx.strokeStyle = `rgba(255,224,126,${fA.toFixed(2)})`; ctx.lineWidth = 3.2; ctx.beginPath(); ctx.moveTo(pL.x, pL.y); ctx.lineTo(pC.x, pC.y); ctx.lineTo(pR.x, pR.y); ctx.stroke(); ctx.strokeStyle = `rgba(255,250,222,${(fA*0.9).toFixed(2)})`; ctx.lineWidth = 1.2; ctx.stroke(); });
       }
-      const allyBounce = buffed ? Math.sin(buffPopU * Math.PI) * 0.14 : 0, allyFlash = buffed ? Math.max(0, 1 - buffPopU * 2.1) * 0.72 : 0;
-      queueCard3D({ gx: -1.24, gy: 0, gz: 0.14 + allyBounce, art: '#355068', atk: buffed ? '4' : '3', hp: buffed ? '5' : '4', atkCol: buffed ? '#34a862' : '#cf7e22', hpCol: buffed ? '#34a862' : '#bf373f', flash: allyFlash, flashCol: '255,238,164' });
-      queueCard3D({ gx:  1.24, gy: 0, gz: 0.14 + allyBounce, art: '#3a5862', atk: buffed ? '3' : '2', hp: buffed ? '6' : '5', atkCol: buffed ? '#34a862' : '#cf7e22', hpCol: buffed ? '#34a862' : '#bf373f', flash: allyFlash, flashCol: '255,238,164' });
+      const allyFlash = buffed ? Math.max(0, 1 - buffPopU * 2.1) * 0.72 : 0;
+      queueCard3D({ gx: -1.24, gy: 0, gz: 0.14, art: '#355068', atk: buffed ? '4' : '3', hp: buffed ? '5' : '4', atkCol: buffed ? '#34a862' : '#cf7e22', hpCol: buffed ? '#34a862' : '#bf373f', flash: allyFlash, flashCol: '255,238,164' });
+      queueCard3D({ gx:  1.24, gy: 0, gz: 0.14, art: '#3a5862', atk: buffed ? '3' : '2', hp: buffed ? '6' : '5', atkCol: buffed ? '#34a862' : '#cf7e22', hpCol: buffed ? '#34a862' : '#bf373f', flash: allyFlash, flashCol: '255,238,164' });
 
       const pH = 0.04 + easeOutBack(riseU) * 0.22, bw = 0.44, bh = 0.48;
       const pTop = [project(-bw,-bh,pH), project(bw,-bh,pH), project(bw,bh,pH), project(-bw,bh,pH)];
