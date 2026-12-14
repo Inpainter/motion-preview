@@ -414,8 +414,11 @@
       const del = M.evalDelivery(dId, simTime, { sx, sy, tx, ty, g });
       const hitDt = simTime - del.tHit;
 
-      // 2. Evaluate Reaction track (receives impact vector from Delivery)
-      const rea = M.evalReaction(rId, hitDt, { tx, ty, dirX: del.dirX, dirY: del.dirY, g });
+      // 2. Evaluate Reaction track (receives impact vector + scaled intensity from Delivery/Impact)
+      const intensity = (dId === 'melee_heavy' || iId === 'hit_heavy' || iId === 'fire_blast')
+        ? 1.30
+        : (dId === 'melee_light' ? 0.72 : 1.0);
+      const rea = M.evalReaction(rId, hitDt, { tx, ty, dirX: del.dirX, dirY: del.dirY, g, intensity });
 
       // 3. Camera shake from Impact + Reaction
       const impDef = M.IMPACT_DEFS[iId];
@@ -548,6 +551,16 @@
         }
       }
 
+      // Secondary landing dust ring on tile clack (R_Recoil & R_BounceSlide)
+      if (rea.landP >= 0 && showTargetCard) {
+        const la = 1 - rea.landP, lr = 0.34 + easeOutCubic(rea.landP) * 0.56;
+        const lPts = Array.from({ length: 12 }, (_, k) => {
+          const ang = (k / 12) * Math.PI * 2;
+          return project(rea.gx + Math.cos(ang) * lr, rea.gy + Math.sin(ang) * lr, 0.03);
+        });
+        pushDraw(project(rea.gx, rea.gy, 0.03).vz + 4, () => drawPoly(lPts, null, `rgba(232,218,192,${(la * 0.72).toFixed(2)})`, 1.4));
+      }
+
       if (showTargetCard) {
         const isHeal = iId === 'heal_burst' || dId === 'heal_arc';
         queueCard3D({
@@ -557,7 +570,7 @@
           hp: hitDt < 0.03 ? '5' : (isReborn && outDt >= 0.96 ? '1' : (isHeal ? '8' : (isShatter ? '0' : '1'))),
           hpCol: isHeal && hitDt >= 0.03 ? '#2da866' : '#bf373f',
           flash: rea.flash,
-          flashCol: isHeal ? '180,255,210' : '255,220,136',
+          flashCol: rea.flashCol || (isHeal ? '180,255,210' : '255,220,136'),
           alpha: targetAlpha
         });
       }
@@ -603,6 +616,33 @@
           const fill = isHeal ? `rgba(78,232,141,${(ia*0.18).toFixed(2)})` : (isFire ? `rgba(255,96,32,${(ia*0.24).toFixed(2)})` : null);
           drawPoly(ringPts, fill, stroke, 2.0);
         });
+        if (!isHeal && hitDt < 0.28) {
+          const su = hitDt / 0.28, sa = 1 - su;
+          const sl = 0.32 + easeOutCubic(su) * 0.44;
+          const pA = project(rea.gx - sl, rea.gy - sl, rea.gz + 0.14);
+          const pB = project(rea.gx + sl, rea.gy + sl, rea.gz + 0.14);
+          const pC = project(rea.gx - sl, rea.gy + sl, rea.gz + 0.14);
+          const pD = project(rea.gx + sl, rea.gy - sl, rea.gz + 0.14);
+          pushDraw(project(rea.gx, rea.gy, rea.gz).vz - 1.5, () => {
+            ctx.lineCap = 'square';
+            ctx.strokeStyle = isFire ? `rgba(255,142,56,${(sa*0.92).toFixed(2)})` : `rgba(255,232,158,${(sa*0.92).toFixed(2)})`;
+            ctx.lineWidth = 3.2;
+            ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); ctx.moveTo(pC.x, pC.y); ctx.lineTo(pD.x, pD.y); ctx.stroke();
+            ctx.strokeStyle = `rgba(255,255,255,${(sa*0.95).toFixed(2)})`;
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          });
+        }
+        if (!isHeal && hitDt < 0.46) {
+          const spU = hitDt / 0.46, spA = 1 - spU;
+          for (let k = 0; k < 10; k++) {
+            const ang = (k / 10) * Math.PI * 2 + 0.35;
+            const dist = (0.18 + easeOutCubic(spU) * 0.92) * (0.75 + (k % 3) * 0.2);
+            const sz = Math.max(0.04, rea.gz + 0.08 + spU * (0.55 + (k % 3) * 0.2) - 0.85 * spU * spU);
+            const spp = project(rea.gx + Math.cos(ang) * dist, rea.gy + Math.sin(ang) * dist, sz);
+            pushDraw(spp.vz - 0.8, () => pxRect(spp.x - 1.5, spp.y - 1.5, 3, 3, k % 2 === 0 ? `rgba(255,238,168,${spA.toFixed(2)})` : `rgba(255,148,68,${spA.toFixed(2)})`));
+          }
+        }
         if (isHeal) {
           for (let k = 0; k < 10; k++) {
             const ang = (k / 10) * Math.PI * 2 + iu * 1.4;
