@@ -1,418 +1,376 @@
 (function () {
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function clamp01(x) { return clamp(x, 0, 1); }
-  function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+
+  // Inject shared responsive 4:3 stage styles for embedded & standalone modes
+  const style = document.createElement('style');
+  style.textContent = `
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #14191f; color: #eef2f6;
+      font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    }
+    body.pw-standalone {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 12px; overflow: hidden;
+    }
+    body.pw-embed {
+      overflow: hidden;
+    }
+    .pw-wrap {
+      width: 100%; max-width: 960px; display: flex; flex-direction: column; gap: 8px;
+    }
+    body.pw-embed .pw-wrap {
+      max-width: none; width: 100%; height: 100%; gap: 0;
+    }
+    .pw-bar {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+      background: #1b222a; border: 1px solid #2e3946; border-radius: 8px; padding: 6px 10px;
+      font-size: 12px;
+    }
+    body.pw-embed .pw-bar {
+      display: none !important;
+    }
+    .pw-grp { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .pw-bar button {
+      background: #252f3a; color: #d8e1ea; border: 1px solid #384656; border-radius: 5px;
+      padding: 4px 9px; font-size: 12px; cursor: pointer;
+    }
+    .pw-bar button:hover { border-color: #d8aa4c; color: #fff; }
+    .pw-bar button.active { background: #d4a64a; color: #13171d; border-color: #f4d88c; font-weight: 700; }
+    .pw-bar button.on { background: #2f3b47; color: #f6e3ae; border-color: #d4a64a; }
+    .pw-stage {
+      position: relative; width: 100%; aspect-ratio: 4 / 3;
+      background: #171e26; border: 1px solid #2e3946; border-radius: 8px; overflow: hidden;
+    }
+    body.pw-embed .pw-stage {
+      width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0;
+    }
+    .pw-stage canvas {
+      display: block; width: 100%; height: 100%;
+      image-rendering: pixelated; image-rendering: crisp-edges;
+      cursor: grab; touch-action: none;
+    }
+    .pw-stage canvas.dragging { cursor: grabbing; }
+    .pw-hud {
+      position: absolute; pointer-events: none;
+      background: rgba(14, 19, 25, 0.72); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 5px; padding: 4px 8px; font-size: 11px; color: #cfd9e4;
+      backdrop-filter: blur(2px);
+    }
+    .pw-hud-tl { top: 8px; left: 8px; max-width: 64%; line-height: 1.35; }
+    .pw-hud-tr { top: 8px; right: 8px; font-family: monospace; color: #f5df9e; }
+    .pw-hud-bl { bottom: 8px; left: 8px; font-family: monospace; color: #9db0c4; font-size: 10.5px; }
+  `;
+  document.head.appendChild(style);
 
   function parseParams() {
     const out = {};
-    const merge = (str) => {
+    const collect = (str) => {
       if (!str) return;
-      const clean = str.replace(/^[?#]+/, '');
-      if (!clean) return;
+      const clean = str.replace(/^[?#]/, '');
       for (const part of clean.split('&')) {
         if (!part) continue;
-        const idx = part.indexOf('=');
-        const k = decodeURIComponent(idx >= 0 ? part.slice(0, idx) : part);
-        const v = idx >= 0 ? decodeURIComponent(part.slice(idx + 1)) : '1';
-        out[k] = v;
+        const eq = part.indexOf('=');
+        if (eq < 0) out[decodeURIComponent(part)] = '1';
+        else out[decodeURIComponent(part.slice(0, eq))] = decodeURIComponent(part.slice(eq + 1));
       }
     };
-    merge(window.location.search);
-    merge(window.location.hash);
+    collect(window.location.search);
+    collect(window.location.hash);
     return out;
   }
 
-  function injectBaseStyles(isEmbed) {
-    if (document.getElementById('pw-stage-css')) return;
-    const style = document.createElement('style');
-    style.id = 'pw-stage-css';
-    style.textContent = `
-      * { box-sizing: border-box; }
-      html, body {
-        margin: 0; padding: 0; width: 100%; height: 100%;
-        background: #14191f; color: #eef2f6;
-        font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-        overflow: hidden;
-      }
-      .pw-wrap {
-        display: flex; flex-direction: column; width: 100%; height: 100%;
-        padding: ${isEmbed ? '0' : '8px 12px'}; gap: ${isEmbed ? '0' : '8px'};
-        user-select: none;
-      }
-      .pw-bar {
-        display: ${isEmbed ? 'none' : 'flex'}; flex-wrap: wrap; align-items: center;
-        justify-content: space-between; gap: 6px; padding-bottom: 6px;
-        border-bottom: 1px solid #2e3945; font-size: 12px;
-      }
-      .pw-grp { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-      .pw-bar button {
-        background: #1d252e; color: #d5dfe8; border: 1px solid #384654; border-radius: 5px;
-        padding: 4px 9px; font-size: 12px; font-weight: 500; cursor: pointer;
-      }
-      .pw-bar button:hover { border-color: #d4a64a; color: #fff; }
-      .pw-bar button.active { background: #d4a64a; color: #12161c; border-color: #f4d88c; font-weight: 700; }
-      .pw-bar button.on { background: #293440; color: #f4e6c2; border-color: #d4a64a; }
-      .pw-stage {
-        position: relative; flex: 1; min-height: 0; width: 100%; height: 100%;
-        display: flex; align-items: center; justify-content: center;
-        background: #14191f; overflow: hidden;
-      }
-      canvas.pixel-canvas {
-        image-rendering: pixelated;
-        image-rendering: crisp-edges;
-        width: 100%; height: 100%;
-        display: block;
-        object-fit: contain;
-        cursor: grab;
-        touch-action: none;
-      }
-      canvas.pixel-canvas:active { cursor: grabbing; }
-      .pw-hud {
-        pointer-events: none; position: absolute; padding: 4px 9px; border-radius: 5px;
-        background: rgba(10, 14, 20, 0.74); border: 1px solid rgba(200, 165, 90, 0.42);
-        font-size: 12px; line-height: 1.35;
-      }
-      .pw-hud-tl { top: 8px; left: 8px; color: #f3e6c4; max-width: 68%; }
-      .pw-hud-tr { top: 8px; right: 8px; color: #dce7f2; font-family: monospace; }
-      .pw-hud-bl { bottom: 8px; left: 8px; color: #9fb2c4; font-size: 11px; border-color: rgba(120,145,170,0.34); }
-    `;
-    document.head.appendChild(style);
+  const params = parseParams();
+  const isEmbed = params.embed === '1' || window.self !== window.top;
+
+  function applyBodyClass() {
+    if (!document.body) return;
+    document.body.classList.toggle('pw-embed', isEmbed);
+    document.body.classList.toggle('pw-standalone', !isEmbed);
   }
+  if (document.body) applyBodyClass();
+  else window.addEventListener('DOMContentLoaded', applyBodyClass);
 
-  // Reusable gravity-driven upward launch + 360-degree double-sided flip module
-  // Shared by upward_launch_preview.html and tactical_combat_preview.html (pierce primary hit)
-  function evalUpwardLaunch(t, opts) {
-    const cfg = Object.assign({
-      mode: 'eruption', // 'eruption' | 'shockwave' | 'shatter' | 'pierce_flip'
-      g: 24,
-      baseX: 0,
-      baseY: 0,
-      baseZ: 0.14,
-      peakZ: null,
-      knockX: null,
-      knockY: null,
-      flipSign: null,
-      shatterDur: 0.62
-    }, opts || {});
+  // Orbit camera with higher default pitch (+8 deg), full 360 horizontal rotation, pitch slider sync, and zoom
+  function createOrbitCamera(canvas, opts = {}) {
+    const PITCH_BOOST = 0.14; // +8 deg higher top-down default across all previews
+    const baseYaw = opts.yaw !== undefined ? opts.yaw : -0.34;
+    const basePitch = clamp((opts.pitch !== undefined ? opts.pitch : 0.64) + PITCH_BOOST, 0.16, 1.38);
+    const baseDist = opts.dist !== undefined ? opts.dist : 6.4;
+    const targetZ = opts.targetZ !== undefined ? opts.targetZ : 0.20;
+    const fovScale = opts.fovScale !== undefined ? opts.fovScale : 1.42;
+    const centerY = opts.centerY !== undefined ? opts.centerY : 0.56;
 
-    const g = Math.max(4, cfg.g);
-    const mode = cfg.mode;
-    const isShock = mode === 'shockwave';
-    const isShatter = mode === 'shatter';
-    const isPierce = mode === 'pierce_flip';
-
-    const peakZ = cfg.peakZ != null ? cfg.peakZ : (isShock ? 1.85 : (isPierce ? 1.80 : 2.05));
-    const knockX = cfg.knockX != null ? cfg.knockX : (isShock ? 0.52 : 0);
-    const knockY = cfg.knockY != null ? cfg.knockY : (isShock ? 0.48 : (isPierce ? 0.24 : 0));
-    const flipSign = cfg.flipSign != null ? cfg.flipSign : (isPierce ? -1 : 1);
-
-    const T_AIR = Math.sqrt((8 * peakZ) / g);
-    const bounceH = peakZ * 0.11;
-    const T_BOUNCE = Math.sqrt((8 * bounceH) / g);
-    const T_SHATTER = cfg.shatterDur;
-    const T_ACTIVE = T_AIR + (isShatter ? T_SHATTER : T_BOUNCE);
-
-    if (t < 0) {
-      return {
-        T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
-        phase: 'idle',
-        gx: cfg.baseX, gy: cfg.baseY, gz: cfg.baseZ,
-        pitchX: 0, rollY: 0, yawZ: 0,
-        flash: 0, blastP: -1, landP: -1, shatterT: -1, shake: 0,
-        cardVisible: true
-      };
-    }
-
-    if (t < T_AIR) {
-      const u = t / T_AIR;
-      const gz = cfg.baseZ + peakZ * 4 * u * (1 - u);
-      const disp = Math.sin(u * Math.PI * 0.85);
-      const gx = cfg.baseX + knockX * disp;
-      const gy = cfg.baseY + knockY * disp;
-
-      let pitchX, rollY, yawZ;
-      if (isShock) {
-        pitchX = flipSign * u * Math.PI * 2;
-        rollY = Math.sin(u * Math.PI) * 0.55;
-        yawZ = Math.sin(u * Math.PI) * 0.35;
-      } else if (isShatter) {
-        pitchX = flipSign * u * Math.PI * 1.55;
-        rollY = u * 0.48;
-        yawZ = 0;
-      } else if (isPierce) {
-        pitchX = flipSign * u * Math.PI * 2;
-        rollY = Math.sin(u * Math.PI) * 0.26;
-        yawZ = Math.sin(u * Math.PI) * 0.14;
-      } else {
-        pitchX = flipSign * u * Math.PI * 2;
-        rollY = Math.sin(u * Math.PI) * 0.28;
-        yawZ = Math.sin(u * Math.PI) * 0.16;
-      }
-
-      return {
-        T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
-        phase: 'air',
-        gx, gy, gz,
-        pitchX, rollY, yawZ,
-        flash: Math.max(0, 1 - t / 0.22),
-        blastP: t < 0.48 ? clamp01(t / 0.48) : -1,
-        landP: -1,
-        shatterT: -1,
-        shake: t < 0.16 ? (1 - t / 0.16) * 4.5 : 0,
-        cardVisible: true
-      };
-    }
-
-    if (isShatter) {
-      const shatterT = t - T_AIR;
-      const u = clamp01(shatterT / T_SHATTER);
-      return {
-        T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
-        phase: u < 1 ? 'shatter' : 'settled',
-        gx: cfg.baseX, gy: cfg.baseY, gz: cfg.baseZ,
-        pitchX: 0, rollY: 0, yawZ: 0,
-        flash: 0,
-        blastP: -1,
-        landP: shatterT < 0.38 ? clamp01(shatterT / 0.38) : -1,
-        shatterT,
-        shake: u < 0.25 ? (1 - u / 0.25) * 4.8 : 0,
-        cardVisible: false
-      };
-    }
-
-    const tb = t - T_AIR;
-    const u = clamp01(tb / T_BOUNCE);
-    const settleFactor = Math.sin(0.85 * Math.PI) * (1 - easeOutCubic(u));
-    return {
-      T_AIR, T_BOUNCE, T_SHATTER, T_ACTIVE,
-      phase: u < 1 ? 'bounce' : 'settled',
-      gx: cfg.baseX + knockX * settleFactor,
-      gy: cfg.baseY + knockY * settleFactor,
-      gz: cfg.baseZ + bounceH * 4 * u * (1 - u),
-      pitchX: flipSign * Math.sin(u * Math.PI * 2) * 0.12 * (1 - u),
-      rollY: Math.sin(u * Math.PI) * 0.08 * (1 - u),
-      yawZ: 0,
-      flash: 0,
-      blastP: -1,
-      landP: tb < 0.36 ? clamp01(tb / 0.36) : -1,
-      shatterT: -1,
-      shake: u < 0.35 ? (1 - u / 0.35) * 2.4 : 0,
-      cardVisible: true
-    };
-  }
-
-  let activeCam = null;
-
-  function createOrbitCamera(canvas, opts) {
-    const params = parseParams();
-    // Default steeper top-down pitch (+0.14 rad ≈ +8° more top-down across all 3D previews)
-    const pitchBoost = 0.14;
-    const cfg = Object.assign({
-      yaw: -0.26, pitch: 0.72, dist: 6.8,
-      minPitch: 0.18, maxPitch: 1.48,
-      minDist: 3.6, maxDist: 13.5,
-      targetX: 0, targetY: 0, targetZ: 0.16,
-      fovScale: 1.48, centerY: 0.54,
-      disableOrbit: false,
-      onClick: null,
-      onHover: null,
-      presets: null
-    }, opts || {});
-
-    const baseYaw = cfg.yaw;
-    const basePitch = clamp(cfg.pitch + pitchBoost, cfg.minPitch, cfg.maxPitch);
-    const initDYaw = (parseFloat(params.dyaw) || 0) * Math.PI / 180;
-    const initDPitch = (parseFloat(params.dpitch) || 0) * Math.PI / 180;
+    const initDYaw = params.dyaw ? (parseFloat(params.dyaw) * Math.PI / 180) : 0;
+    const initDPitch = params.dpitch ? (parseFloat(params.dpitch) * Math.PI / 180) : 0;
 
     const state = {
-      baseYaw,
-      basePitch,
       yaw: baseYaw + initDYaw,
-      pitch: clamp(basePitch + initDPitch, cfg.minPitch, cfg.maxPitch),
-      dist: cfg.dist,
-      pos: { x: 0, y: -5, z: 5 },
-      R: { x: 1, y: 0, z: 0 },
-      U: { x: 0, y: 0, z: 1 },
-      F: { x: 0, y: 1, z: 0 },
+      pitch: clamp(basePitch + initDPitch, 0.14, 1.42),
+      dist: baseDist,
+      target: { x: 0, y: 0, z: targetZ },
       shakeX: 0,
       shakeY: 0,
-      dragging: false,
-      moved: false,
-      dragX: 0,
-      dragY: 0,
-      startYaw: 0,
-      startPitch: 0
+      pos: { x: 0, y: 0, z: 0 },
+      fwd: { x: 0, y: 1, z: 0 },
+      right: { x: 1, y: 0, z: 0 },
+      up: { x: 0, y: 0, z: 1 }
     };
 
-    const presets = cfg.presets || {
-      default: { yaw: baseYaw, pitch: basePitch, dist: cfg.dist },
-      low:     { yaw: 0.54, pitch: 0.34, dist: Math.max(cfg.minDist, cfg.dist * 0.86) },
-      top:     { yaw: 0.0, pitch: 1.38, dist: Math.min(cfg.maxDist, cfg.dist * 1.04) }
-    };
-
-    function reportAngle() {
+    function reportToParent() {
       if (window.parent && window.parent !== window) {
+        const dYawDeg = Math.round(((state.yaw - baseYaw) * 180) / Math.PI);
+        const dPitchDeg = Math.round(((state.pitch - basePitch) * 180) / Math.PI);
         try {
-          window.parent.postMessage({
-            type: 'passwatch-cam-report',
-            yawDeg: Math.round(((state.yaw * 180 / Math.PI) % 360 + 360) % 360),
-            pitchDeg: Math.round(state.pitch * 180 / Math.PI),
-            dYawDeg: Math.round((state.yaw - baseYaw) * 180 / Math.PI),
-            dPitchDeg: Math.round((state.pitch - basePitch) * 180 / Math.PI)
-          }, '*');
+          window.parent.postMessage({ type: 'passwatch-cam-report', dYawDeg, dPitchDeg }, '*');
         } catch (_) {}
       }
     }
 
     function update() {
       const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
-      const cy = Math.cos(state.yaw),   sy = Math.sin(state.yaw);
-      state.pos = {
-        x: cfg.targetX + state.dist * cp * sy,
-        y: cfg.targetY - state.dist * cp * cy,
-        z: cfg.targetZ + state.dist * sp
-      };
-      let fx = cfg.targetX - state.pos.x;
-      let fy = cfg.targetY - state.pos.y;
-      let fz = cfg.targetZ - state.pos.z;
+      const sy = Math.sin(state.yaw), cy = Math.cos(state.yaw);
+      state.pos.x = state.target.x + state.dist * cp * sy;
+      state.pos.y = state.target.y - state.dist * cp * cy;
+      state.pos.z = state.target.z + state.dist * sp;
+
+      let fx = state.target.x - state.pos.x;
+      let fy = state.target.y - state.pos.y;
+      let fz = state.target.z - state.pos.z;
       const fl = Math.hypot(fx, fy, fz) || 1;
-      state.F = { x: fx / fl, y: fy / fl, z: fz / fl };
-      let rx = state.F.y, ry = -state.F.x;
-      const rl = Math.hypot(rx, ry) || 1;
-      state.R = { x: rx / rl, y: ry / rl, z: 0 };
-      state.U = {
-        x: state.R.y * state.F.z - state.R.z * state.F.y,
-        y: state.R.z * state.F.x - state.R.x * state.F.z,
-        z: state.R.x * state.F.y - state.R.y * state.F.x
+      fx /= fl; fy /= fl; fz /= fl;
+      state.fwd = { x: fx, y: fy, z: fz };
+
+      let rx = fy * 1 - fz * 0;
+      let ry = fz * 0 - fx * 1;
+      let rz = 0;
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      rx /= rl; ry /= rl;
+      state.right = { x: rx, y: ry, z: 0 };
+
+      state.up = {
+        x: ry * fz - rz * fy,
+        y: rz * fx - rx * fz,
+        z: rx * fy - ry * fx
       };
     }
 
-    function project(x, y, z) {
+    function project(wx, wy, wz) {
       const W = canvas.width, H = canvas.height;
-      const dx = x - state.pos.x, dy = y - state.pos.y, dz = z - state.pos.z;
-      const vx = dx * state.R.x + dy * state.R.y + dz * state.R.z;
-      const vy = dx * state.U.x + dy * state.U.y + dz * state.U.z;
-      const vz = dx * state.F.x + dy * state.F.y + dz * state.F.z;
-      const safeZ = Math.max(0.35, vz);
-      const s = (H * cfg.fovScale) / safeZ;
+      const dx = wx - state.pos.x;
+      const dy = wy - state.pos.y;
+      const dz = wz - state.pos.z;
+      const vx = dx * state.right.x + dy * state.right.y + dz * state.right.z;
+      const vy = dx * state.up.x + dy * state.up.y + dz * state.up.z;
+      const vz = dx * state.fwd.x + dy * state.fwd.y + dz * state.fwd.z;
+      const zSafe = Math.max(0.25, vz);
+      const focal = H * fovScale;
+      const s = focal / zSafe;
       return {
         x: W * 0.5 + vx * s + state.shakeX,
-        y: H * cfg.centerY - vy * s + state.shakeY,
-        vz,
-        depth: vz,
+        y: H * centerY - vy * s + state.shakeY,
+        vz: zSafe,
         s
       };
     }
 
+    function unprojectFloor(sx, sy, planeZ = 0) {
+      const W = canvas.width, H = canvas.height;
+      const focal = H * fovScale;
+      const nx = (sx - W * 0.5 - state.shakeX) / focal;
+      const ny = (H * centerY + state.shakeY - sy) / focal;
+      const dirX = state.fwd.x + nx * state.right.x + ny * state.up.x;
+      const dirY = state.fwd.y + nx * state.right.y + ny * state.up.y;
+      const dirZ = state.fwd.z + nx * state.right.z + ny * state.up.z;
+      if (Math.abs(dirZ) < 1e-4) return { x: 0, y: 0, z: planeZ };
+      const t = (planeZ - state.pos.z) / dirZ;
+      return {
+        x: state.pos.x + dirX * t,
+        y: state.pos.y + dirY * t,
+        z: planeZ
+      };
+    }
+
     function setPreset(name) {
-      const p = presets[name];
-      if (!p) return;
-      state.yaw = p.yaw;
-      state.pitch = p.pitch;
-      state.dist = p.dist;
-      update();
-      reportAngle();
+      if (name === 'top') {
+        state.yaw = baseYaw;
+        state.pitch = 1.32;
+        state.dist = baseDist * 1.03;
+      } else if (name === 'low') {
+        state.yaw = baseYaw - 0.16;
+        state.pitch = 0.34;
+        state.dist = baseDist * 0.96;
+      } else {
+        state.yaw = baseYaw;
+        state.pitch = basePitch;
+        state.dist = baseDist;
+      }
+      reportToParent();
     }
 
     function setOffsetDeg(dYawDeg, dPitchDeg) {
-      if (cfg.disableOrbit) return;
-      if (typeof dYawDeg === 'number') state.yaw = baseYaw + dYawDeg * Math.PI / 180;
-      if (typeof dPitchDeg === 'number') state.pitch = clamp(basePitch + dPitchDeg * Math.PI / 180, cfg.minPitch, cfg.maxPitch);
-      update();
-      reportAngle();
+      state.yaw = baseYaw + (dYawDeg * Math.PI) / 180;
+      state.pitch = clamp(basePitch + (dPitchDeg * Math.PI) / 180, 0.14, 1.42);
     }
 
-    function nudgeDeg(dYawDeg, dPitchDeg, dDist) {
-      if (cfg.disableOrbit) return;
-      if (typeof dYawDeg === 'number') state.yaw += dYawDeg * Math.PI / 180;
-      if (typeof dPitchDeg === 'number') state.pitch = clamp(state.pitch + dPitchDeg * Math.PI / 180, cfg.minPitch, cfg.maxPitch);
-      if (typeof dDist === 'number') state.dist = clamp(state.dist + dDist, cfg.minDist, cfg.maxDist);
-      update();
-      reportAngle();
-    }
-
-    function hudText(timeScale, gravity) {
-      if (cfg.disableOrbit) {
-        return `2D 手牌视角 · 速率 ${timeScale}× · 单击重播`;
-      }
-      const degY = Math.round(((state.yaw * 180 / Math.PI) % 360 + 360) % 360);
-      const degP = Math.round(state.pitch * 180 / Math.PI);
-      return `3D 视角 偏航 ${degY}° · 俯仰 ${degP}° · 距离 ${state.dist.toFixed(1)} | 速率 ${timeScale}× · g=${gravity} | 拖拽/A D 旋转 · W S 俯仰 · 滚轮缩放`;
-    }
-
+    let dragging = false, moved = false, lastX = 0, lastY = 0;
     canvas.addEventListener('pointerdown', (e) => {
-      state.dragging = true;
-      state.moved = false;
-      state.dragX = e.clientX;
-      state.dragY = e.clientY;
-      state.startYaw = state.yaw;
-      state.startPitch = state.pitch;
-      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+      if (e.button !== 0 && e.button !== 2) return;
+      dragging = true;
+      moved = false;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      canvas.classList.add('dragging');
+      canvas.setPointerCapture(e.pointerId);
     });
-
     canvas.addEventListener('pointermove', (e) => {
       const rect = canvas.getBoundingClientRect();
       const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
       const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
-      if (state.dragging && !cfg.disableOrbit) {
-        const dx = e.clientX - state.dragX;
-        const dy = e.clientY - state.dragY;
-        if (Math.hypot(dx, dy) > 4) state.moved = true;
-        if (state.moved) {
-          state.yaw = state.startYaw - dx * 0.0085;
-          state.pitch = clamp(state.startPitch + dy * 0.0075, cfg.minPitch, cfg.maxPitch);
-          reportAngle();
-        }
-      } else if (cfg.onHover) {
-        cfg.onHover(sx, sy);
-      }
+      if (opts.onHover) opts.onHover(sx, sy, e);
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      if (Math.hypot(dx, dy) > 3) moved = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      state.yaw += dx * 0.009;
+      state.pitch = clamp(state.pitch + dy * 0.008, 0.14, 1.42);
+      reportToParent();
     });
-
     canvas.addEventListener('pointerup', (e) => {
-      if (!state.moved && cfg.onClick) {
-        const rect = canvas.getBoundingClientRect();
-        const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
-        const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
-        cfg.onClick(sx, sy);
+      if (dragging) {
+        dragging = false;
+        canvas.classList.remove('dragging');
+        if (!moved && opts.onClick) {
+          const rect = canvas.getBoundingClientRect();
+          const sx = ((e.clientX - rect.left) / rect.width) * canvas.width;
+          const sy = ((e.clientY - rect.top) / rect.height) * canvas.height;
+          opts.onClick(sx, sy, e);
+        }
       }
-      state.dragging = false;
     });
-
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     canvas.addEventListener('wheel', (e) => {
-      if (cfg.disableOrbit) return;
       e.preventDefault();
-      state.dist = clamp(state.dist + e.deltaY * 0.0055, cfg.minDist, cfg.maxDist);
+      state.dist = clamp(state.dist * (e.deltaY > 0 ? 1.07 : 0.93), 3.6, 12.5);
     }, { passive: false });
 
-    window.addEventListener('keydown', (e) => {
-      if (cfg.disableOrbit) return;
-      const k = e.key.toLowerCase();
-      if (k === 'a') nudgeDeg(-12, 0, 0);
-      else if (k === 'd') nudgeDeg(12, 0, 0);
-      else if (k === 'w') nudgeDeg(0, 6, 0);
-      else if (k === 's') nudgeDeg(0, -6, 0);
-      else if (k === 'q') nudgeDeg(0, 0, -0.45);
-      else if (k === 'e') nudgeDeg(0, 0, 0.45);
-    });
-
     update();
-    reportAngle();
-    const api = { state, update, project, setPreset, setOffsetDeg, nudgeDeg, hudText, presets };
-    activeCam = api;
-    return api;
+    return {
+      state,
+      update,
+      project,
+      unprojectFloor,
+      setPreset,
+      setOffsetDeg,
+      hudText(timeScale, gravity) {
+        const yawDeg = Math.round((state.yaw * 180) / Math.PI);
+        const pitchDeg = Math.round((state.pitch * 180) / Math.PI);
+        return `视角 yaw:${yawDeg}° pitch:${pitchDeg}° | 速:${timeScale.toFixed(2)}× | g:${gravity}`;
+      }
+    };
+  }
+
+  // Reusable upward-launch + true 360-deg double-sided flip + elastic bounce module
+  // Used by upward_launch_preview (#37-#39) and tactical_combat_preview (#47 pierce)
+  function evalUpwardLaunch(dt, opts = {}) {
+    const mode = opts.mode || 'eruption';
+    const g = opts.g || 24.0;
+    const baseX = opts.baseX || 0;
+    const baseY = opts.baseY || 0;
+    const baseZ = opts.baseZ !== undefined ? opts.baseZ : 0.14;
+
+    const peakZ = opts.peakZ !== undefined
+      ? opts.peakZ
+      : (mode === 'shockwave' ? 2.02 : (mode === 'pierce_flip' ? 1.85 : 1.92));
+    const H1 = Math.max(0.4, peakZ - baseZ);
+    const T_AIR = Math.sqrt((8 * H1) / g);
+    const v0z = 0.5 * g * T_AIR;
+
+    const H2 = mode === 'shatter' ? 0 : H1 * 0.11;
+    const T_B2 = H2 > 0 ? Math.sqrt((8 * H2) / g) : 0;
+    const v2z = H2 > 0 ? 0.5 * g * T_B2 : 0;
+    const T_ACTIVE = T_AIR + T_B2;
+
+    const knockX = opts.knockX !== undefined ? opts.knockX : (mode === 'shockwave' ? 0.34 : 0);
+    const knockY = opts.knockY !== undefined ? opts.knockY : (mode === 'shockwave' ? -0.24 : 0);
+    const flipSign = opts.flipSign !== undefined ? opts.flipSign : -1;
+
+    const res = {
+      gx: baseX,
+      gy: baseY,
+      gz: baseZ,
+      pitchX: 0,
+      rollY: 0,
+      yawZ: 0,
+      flash: 0,
+      shake: 0,
+      blastP: -1,
+      landP: -1,
+      shatterDt: -1,
+      T_AIR,
+      T_B2,
+      T_ACTIVE,
+      phase: 'idle'
+    };
+
+    if (dt < 0) return res;
+
+    res.blastP = dt <= 0.52 ? (dt / 0.52) : -1;
+
+    if (dt < T_AIR) {
+      const u = dt / T_AIR;
+      res.phase = 'air';
+      res.gz = Math.max(baseZ, baseZ + v0z * dt - 0.5 * g * dt * dt);
+      const slide = 1 - Math.pow(1 - u, 1.4);
+      res.gx = baseX + knockX * slide;
+      res.gy = baseY + knockY * slide;
+      // Smooth full 360-degree flip: fast initial whip from below, clean readability across back-face zenith, crisp snap into landing
+      const flipU = u < 0.5
+        ? 0.5 * Math.pow(u * 2, 0.86)
+        : 1 - 0.5 * Math.pow((1 - u) * 2, 1.16);
+      res.pitchX = flipSign * flipU * Math.PI * 2;
+      res.rollY = Math.sin(u * Math.PI) * (mode === 'shockwave' ? 0.48 : 0.24);
+      res.yawZ = Math.sin(u * Math.PI) * (mode === 'shockwave' ? -0.34 : 0.16);
+      res.flash = Math.max(0, 1 - dt / 0.16) * 0.78;
+      if (dt < 0.14) res.shake = (1 - dt / 0.14) * 4.4;
+    } else if (mode === 'shatter') {
+      res.phase = 'shatter';
+      res.gx = baseX + knockX;
+      res.gy = baseY + knockY;
+      res.gz = baseZ;
+      res.shatterDt = dt - T_AIR;
+      if (res.shatterDt < 0.18) res.shake = (1 - res.shatterDt / 0.18) * 5.2;
+    } else if (dt < T_ACTIVE) {
+      const bt = dt - T_AIR;
+      const bu = bt / Math.max(1e-4, T_B2);
+      res.phase = 'bounce';
+      const returnK = Math.pow(1 - bu, 1.5);
+      res.gx = baseX + knockX * returnK;
+      res.gy = baseY + knockY * returnK;
+      res.gz = Math.max(baseZ, baseZ + v2z * bt - 0.5 * g * bt * bt);
+      res.pitchX = flipSign * Math.sin(bu * Math.PI) * 0.15;
+      res.rollY = Math.sin(bu * Math.PI) * 0.08;
+      res.landP = clamp01(bt / 0.36);
+      if (bt < 0.12) res.shake = (1 - bt / 0.12) * 3.2;
+    } else {
+      const st = dt - T_ACTIVE;
+      res.phase = 'settle';
+      res.landP = st <= 0.32 ? clamp01((T_B2 + st) / 0.42) : -1;
+    }
+
+    return res;
   }
 
   function createHostBridge(handlers) {
-    const params = parseParams();
-    const isEmbed = params.embed === '1';
-    injectBaseStyles(isEmbed);
-
     const state = {
-      isEmbed,
-      params,
       timeScale: params.speed ? parseFloat(params.speed) : 0.75,
-      gravity: params.g ? parseFloat(params.g) : 24,
-      autoLoop: params.loop !== '0'
+      gravity: params.g ? parseFloat(params.g) : 24.0,
+      autoLoop: params.loop !== undefined ? params.loop !== '0' : true,
+      params
     };
 
     window.addEventListener('message', (e) => {
@@ -424,11 +382,10 @@
         if (typeof d.autoLoop === 'boolean') state.autoLoop = d.autoLoop;
         if (handlers.onTune) handlers.onTune(state);
       } else if (d.type === 'passwatch-cam-offset') {
-        if (activeCam) activeCam.setOffsetDeg(d.dYawDeg, d.dPitchDeg);
+        if (handlers.onCamOffset) handlers.onCamOffset(d.dYawDeg || 0, d.dPitchDeg || 0);
       } else if (d.type === 'passwatch-cmd') {
         if (d.cmd === 'replay' && handlers.onReplay) handlers.onReplay();
         if (d.cmd === 'cam' && handlers.onCam) handlers.onCam(d.preset);
-        if (d.cmd === 'nudge' && activeCam) activeCam.nudgeDeg(d.dYaw || 0, d.dPitch || 0, d.dDist || 0);
       }
     });
 
@@ -436,11 +393,10 @@
   }
 
   window.PasswatchStage = {
-    clamp,
-    parseParams,
-    injectBaseStyles,
-    evalUpwardLaunch,
+    params,
+    isEmbed,
     createOrbitCamera,
-    createHostBridge
+    createHostBridge,
+    evalUpwardLaunch
   };
 })();
