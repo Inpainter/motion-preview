@@ -5,11 +5,22 @@
 
 ---
 
-## 0. 全局物理与节奏常数基准
+## 0. 全局物理常数与四轨原子积木架构（`vfx_modules.js`）
 
+### 0.1 全局物理与节奏基准
 - **世界重力 `GRAVITY`**：默认 **`24.0 u/s²`**（预览台实时可调 `12–40 u/s²`），统一驱动抛飞滞空 $T = \sqrt{8H/g}$、火球抛物线、刚体拍落及崩碎碎片下坠。
 - **全局演出倍速 `GLOBAL_TIME_SCALE`**：默认 **`0.75×`**（沉稳厚重档；支持 `0.5× / 0.75× / 1.0× / 1.25×`）。
 - **碰撞恢复系数**：整牌刚体拍落 **`e = 0.28`**（分档阈值 `0.28 / 0.14 / 0`，低速以下归零避免微抖），崩碎碎片 **`e = 0.38–0.42`**，与 Godot 端 120 Hz 地面碰撞求解一致。
+
+### 0.2 四轨正交原子积木接口契约（`previews/vfx_modules.js` & `composer_preview.html`）
+Godot 端 `MotionRig.gd` 严禁将整段战斗演出写死为单一不可拆动画，而应按事件流由以下 4 条正交轨道动态组合：
+
+| 轨道 | 原子单元（Module ID） | 对应预览编号 | 交接与状态契约 |
+|---|---|---|---|
+| **1 · 起手与投射 (`Delivery`)** | `melee_light` / `melee_heavy` / `pierce_dash` / `ranged_laser` / `dragon_breath` / `fireball_lob` / `orbital_beam` / `heal_arc` | `#21–#23, #25–#36, #47, #51` | 在命中拍 `tHit` 输出单位冲击方向 `(dirX, dirY)`；攻击者随后独立沿回位弧线归位，不耦合受击者死活 |
+| **2 · 命中与场效 (`Impact`)** | `hit_medium` / `hit_heavy` / `fire_blast` / `shield_break` / `heal_burst` | `#18, #20, #24, #48, #50` | 纯空间 VFX 叠加（定帧 `Hit-Stop`、屏震、冲击波、破盾碎裂、翠金回春波），不改写卡牌矩阵 |
+| **3 · 受击物理响应 (`Reaction`)** | `recoil`（后退回弹）/ `upward_flip`（360° 真双面抛翻）/ `bounce_slide`（冲量低空滑退微弹） | `#21–#23, #37–#38, #47` | 在峰值或落地帧实时输出 `(gx, gy, gz, handoffDt)` 与 `readyForOutcome = true`，供轨道 4 无缝接管 |
+| **4 · 进退场与终局 (`Outcome`)** | `shatter_6` / `shatter_10` / `freeze` / `lifesteal` / `reborn`（及入场 `crystal` / `rigid_slam` / `stone_lift`） | `#07–#16, #39–#46, #49` | 从轨道 3 的 `(gx, gy, gz)` 原地继承位置与速度接管（例如 `upward_flip` 砸地瞬间直接炸成 `shatter_6`） |
 
 ---
 

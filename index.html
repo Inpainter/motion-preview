@@ -138,10 +138,10 @@
     <aside class="sidebar">
       <div class="side-head">
         <h1>Passwatch · 动效检阅台</h1>
-        <div class="meta">单级拆分 51 项 · 统一 4:3 · ↑↓ 切项</div>
+        <div class="meta">原子拼接器 + 51 项检阅 · 统一 4:3 · ↑↓ 切项</div>
       </div>
       <div class="search-wrap">
-        <input id="search" class="search-input" type="text" placeholder="筛选动画名称（如：冻结 / 回复 / 穿刺）..." />
+        <input id="search" class="search-input" type="text" placeholder="筛选动画名称（如：拼接 / 冻结 / 穿刺）..." />
       </div>
       <nav id="list" class="list"></nav>
     </aside>
@@ -204,6 +204,14 @@
 
   <script>
     const GROUPS = [
+      {
+        title: '0 · 原子积木与自由拼接器',
+        items: [
+          { code: 'M0', name: '四轨原子积木自由拼接器', src: 'previews/composer_preview.html#embed=1&preset=fireball_shatter', note: '自由组合 [1·起手投射] + [2·命中场效] + [3·受击物理响应] + [4·终局状态]，实时验证无缝位姿交接' },
+          { code: 'M1', name: '组合预设 · 穿刺双格 + 后排 6 片崩碎', src: 'previews/composer_preview.html#embed=1&preset=pierce_shatter', note: '演示长枪穿刺挑飞前排后，后排受击后退并在峰值无缝交接给 6 片物理崩碎' },
+          { code: 'M2', name: '组合预设 · 重击 + 吸血回流', src: 'previews/composer_preview.html#embed=1&preset=heavy_lifesteal', note: '演示重击定帧 + 受击后退与 7 缕绯红-亮金吸血弧流并行拼接' },
+        ]
+      },
       {
         title: '一 · 瞄准指示器（0.2.0）',
         items: [
@@ -272,7 +280,7 @@
         items: [
           { name: '重火力 · 全弹发射（8 枚齐射）', src: 'previews/heavy_weapons_preview.html#embed=1&mode=salvo', note: '8 枚弹头左右错峰弹出走独立 3D 三次贝塞尔曲线齐聚连爆' },
           { name: '重火力 · 天基轨道激光打击', src: 'previews/heavy_weapons_preview.html#embed=1&mode=orbital', note: '双层反向八角锁定环 + 垂直通天三层主光柱 + 灼热余烬环' },
-          { name: '重火力 · 巨大火球高抛', src: 'previews/heavy_weapons_preview.html#embed=1&mode=fireball', note: '高耸重力抛物线（地面实时投射动态火光）→ 坠砸双环爆裂' },
+          { name: '重火力 · 巨大火球高抛', src: 'previews/heavy_weapons_preview.html#embed=1&mode=fireball', note: '高耸重力抛物线（地面实时投射动态火光）→ 烈焰爆裂将目标掀飞真双面 360° 翻转落地' },
         ]
       },
       {
@@ -321,7 +329,7 @@
     let counter = 1;
     for (const g of GROUPS) {
       for (const it of g.items) {
-        it.index = counter++;
+        it.index = it.code ? it.code : String(counter++).padStart(2, '0');
         it.group = g.title;
         flatItems.push(it);
       }
@@ -387,8 +395,7 @@
           const btn = document.createElement('button');
           btn.className = 'item' + (flatItems[activeIdx] === it ? ' active' : '');
           btn.dataset.flat = flatItems.indexOf(it);
-          const num = String(it.index).padStart(2, '0');
-          btn.innerHTML = `<span class="idx">${num}</span><span>${it.name}</span>`;
+          btn.innerHTML = `<span class="idx">${it.index}</span><span>${it.name}</span>`;
           btn.addEventListener('click', () => selectItem(flatItems.indexOf(it)));
           listEl.appendChild(btn);
         }
@@ -398,8 +405,7 @@
     function selectItem(idx) {
       activeIdx = Math.max(0, Math.min(flatItems.length - 1, idx));
       const it = flatItems[activeIdx];
-      const num = String(it.index).padStart(2, '0');
-      curTitle.textContent = `#${num} · ${it.name}`;
+      curTitle.textContent = `#${it.index} · ${it.name}`;
       curNote.textContent = it.note;
 
       const sep = it.src.includes('#') ? '&' : '#';

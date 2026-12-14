@@ -1,0 +1,644 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Passwatch · 原子积木四轨自由拼接器</title>
+  <script src="stage_runtime.js"></script>
+  <script src="vfx_modules.js"></script>
+  <style>
+    .composer-rack {
+      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+      background: #1a222b; border: 1px solid #2e3b49; border-radius: 7px;
+      padding: 5px 8px; font-size: 11.5px;
+    }
+    body.pw-embed .composer-rack {
+      position: absolute; top: 8px; left: 8px; right: 8px; z-index: 10;
+      background: rgba(17, 23, 30, 0.88); backdrop-filter: blur(4px);
+    }
+    body.pw-embed .pw-hud-tl { top: 52px; }
+    body.pw-embed .pw-hud-tr { top: 52px; }
+    .track-pill {
+      display: flex; align-items: center; gap: 4px;
+      background: #121820; border: 1px solid #303f50; border-radius: 5px;
+      padding: 2px 6px; color: #9db2c7;
+    }
+    .track-pill span { font-weight: 700; color: #f4dc96; font-size: 11px; }
+    .track-pill select {
+      background: transparent; color: #eef3f8; border: 0; outline: none;
+      font-size: 11.5px; cursor: pointer; max-width: 162px;
+    }
+    .track-pill select option { background: #182028; color: #eef3f8; }
+    .preset-row { display: flex; gap: 4px; margin-left: auto; }
+    .preset-btn {
+      background: #25313e; color: #dce6f0; border: 1px solid #3a4b5e;
+      border-radius: 4px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+    }
+    .preset-btn:hover { border-color: #d4a64a; color: #fff; }
+  </style>
+</head>
+<body>
+  <div class="pw-wrap">
+    <div class="pw-bar">
+      <div class="pw-grp">
+        <strong style="color:#f5df9e;">四轨原子积木拼接器</strong>
+      </div>
+      <div class="pw-grp">
+        <button id="btn-play">▶ 重播</button>
+        <button id="btn-loop" class="on">⇄ 连播</button>
+      </div>
+    </div>
+
+    <div class="pw-stage">
+      <div class="composer-rack">
+        <label class="track-pill"><span>1·起手</span><select id="sel-delivery"></select></label>
+        <label class="track-pill"><span>2·命中</span><select id="sel-impact"></select></label>
+        <label class="track-pill"><span>3·受击</span><select id="sel-reaction"></select></label>
+        <label class="track-pill"><span>4·终局</span><select id="sel-outcome"></select></label>
+        <div class="preset-row">
+          <button class="preset-btn" data-preset="fireball_shatter">🔥 火球+360°抛翻+6片崩碎</button>
+          <button class="preset-btn" data-preset="pierce_shatter">🗡️ 穿刺+双格+后排崩碎</button>
+          <button class="preset-btn" data-preset="heavy_lifesteal">🩸 重击+吸血回流</button>
+          <button class="preset-btn" data-preset="heal_cast">💚 治疗光弧+回春星屑</button>
+        </div>
+      </div>
+
+      <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
+      <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">MODULAR</div>
+      <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
+    </div>
+  </div>
+
+  <script>
+    const M = window.PasswatchVFXModules;
+    const canvas = document.getElementById('stage');
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const hudTag = document.getElementById('hud-tag');
+    const phaseTag = document.getElementById('phase-tag');
+    const camTag = document.getElementById('cam-tag');
+
+    const selD = document.getElementById('sel-delivery');
+    const selI = document.getElementById('sel-impact');
+    const selR = document.getElementById('sel-reaction');
+    const selO = document.getElementById('sel-outcome');
+
+    function populateSelect(el, defs) {
+      el.innerHTML = '';
+      for (const [k, v] of Object.entries(defs)) {
+        const opt = document.createElement('option');
+        opt.value = k;
+        opt.textContent = v.label;
+        el.appendChild(opt);
+      }
+    }
+    populateSelect(selD, M.DELIVERY_DEFS);
+    populateSelect(selI, M.IMPACT_DEFS);
+    populateSelect(selR, M.REACTION_DEFS);
+    populateSelect(selO, M.OUTCOME_DEFS);
+
+    let simTime = 0, lastNow = performance.now();
+    const host = PasswatchStage.createHostBridge({
+      onTune: () => updateHud(),
+      onReplay: () => { simTime = 0; },
+      onCam: (preset) => cam.setPreset(preset)
+    });
+
+    const cam = PasswatchStage.createOrbitCamera(canvas, {
+      yaw: -0.34, pitch: 0.66, dist: 6.7, targetZ: 0.24, fovScale: 1.38, centerY: 0.58,
+      onClick: () => { simTime = 0; }
+    });
+    host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
+
+    // Load initial preset from URL hash params if provided
+    const PRESETS = {
+      fireball_shatter: { d: 'fireball_lob', i: 'fire_blast', r: 'upward_flip', o: 'shatter_6' },
+      pierce_shatter:   { d: 'pierce_dash',  i: 'hit_medium', r: 'recoil',      o: 'shatter_6' },
+      heavy_lifesteal:  { d: 'melee_heavy',  i: 'hit_heavy',  r: 'recoil',      o: 'lifesteal' },
+      heal_cast:        { d: 'heal_arc',     i: 'heal_burst', r: 'none',        o: 'none' },
+      reborn_demo:      { d: 'melee_light',  i: 'hit_medium', r: 'recoil',      o: 'reborn' },
+      freeze_demo:      { d: 'ranged_laser', i: 'shield_break', r: 'none',      o: 'freeze' }
+    };
+
+    function applyPreset(name) {
+      const p = PRESETS[name] || PRESETS.fireball_shatter;
+      selD.value = p.d; selI.value = p.i; selR.value = p.r; selO.value = p.o;
+      simTime = 0;
+      updateHud();
+    }
+
+    if (host.params.preset && PRESETS[host.params.preset]) {
+      applyPreset(host.params.preset);
+    } else {
+      selD.value = host.params.d || 'fireball_lob';
+      selI.value = host.params.i || 'fire_blast';
+      selR.value = host.params.r || 'upward_flip';
+      selO.value = host.params.o || 'shatter_6';
+    }
+
+    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+    function clamp01(x) { return clamp(x, 0, 1); }
+    function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
+    function project(x, y, z) { return cam.project(x, y, z); }
+
+    function drawPoly(pts, fill, stroke, lw = 1) {
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const px = Math.round(pts[i].x), py = Math.round(pts[i].y);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+      if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+    }
+    function pxRect(x, y, w, h, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+    }
+    function shadeHex(hex, factor) {
+      const n = parseInt(hex.slice(1), 16);
+      return `rgb(${clamp(Math.round(((n >> 16) & 255) * factor), 0, 255)},${clamp(Math.round(((n >> 8) & 255) * factor), 0, 255)},${clamp(Math.round((n & 255) * factor), 0, 255)})`;
+    }
+
+    let drawQueue = [];
+    function pushDraw(depth, fn) { drawQueue.push({ depth, fn }); }
+    function flushQueue() {
+      drawQueue.sort((a, b) => b.depth - a.depth);
+      for (const it of drawQueue) it.fn();
+      drawQueue = [];
+    }
+
+    function drawBoard(glows = []) {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#1e2730'); grad.addColorStop(1, '#2f3d37');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+      const bx = 2.05, by = 2.25, bz0 = -0.22, bz1 = -0.02;
+      const top = [project(-bx,-by,bz1), project(bx,-by,bz1), project(bx,by,bz1), project(-bx,by,bz1)];
+      const bot = [project(-bx,-by,bz0), project(bx,-by,bz0), project(bx,by,bz0), project(-bx,by,bz0)];
+      const walls = [
+        { pts: [bot[0], bot[1], top[1], top[0]], col: '#8d836b' },
+        { pts: [bot[1], bot[2], top[2], top[1]], col: '#786f5a' },
+        { pts: [bot[2], bot[3], top[3], top[2]], col: '#69614e' },
+        { pts: [bot[3], bot[0], top[0], top[3]], col: '#9a9076' },
+      ];
+      walls.sort((a, b) => (b.pts[0].vz + b.pts[1].vz) - (a.pts[0].vz + a.pts[1].vz));
+      for (const w of walls) drawPoly(w.pts, w.col, '#544e3f', 1);
+      drawPoly(top, '#beb498', '#8d836b', 1.2);
+
+      const tiles = [];
+      for (let r = -1; r <= 1; r++) {
+        for (let c = -1; c <= 1; c++) {
+          const cx = c * 1.24, cy = r * 1.38;
+          tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz });
+        }
+      }
+      tiles.sort((a, b) => b.vz - a.vz);
+      for (const tl of tiles) {
+        const hw = 0.57, hh = 0.64;
+        const q = [
+          project(tl.cx - hw, tl.cy - hh, 0),
+          project(tl.cx + hw, tl.cy - hh, 0),
+          project(tl.cx + hw, tl.cy + hh, 0),
+          project(tl.cx - hw, tl.cy + hh, 0)
+        ];
+        drawPoly(q, (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652', '#263038', 1);
+        for (const g of glows) {
+          if (g.c === tl.c && g.r === tl.r && g.a > 0.01) drawPoly(q, g.fill, g.stroke, 1.5);
+        }
+      }
+    }
+
+    function queueCard3D(opts) {
+      const {
+        gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
+        art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94',
+        atk = '4', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
+        flash = 0, flashCol = '255,244,210', alpha = 1
+      } = opts;
+      if (alpha <= 0.02) return;
+      const hw = 0.45, hh = 0.55, ht = 0.068;
+      const cx = Math.cos(pitchX), sx = Math.sin(pitchX);
+      const cy = Math.cos(rollY), sy = Math.sin(rollY);
+      const cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      const rot = (lx, ly, lz) => {
+        const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
+        const x2 = lx * cy + z1 * sy, z2 = -lx * sy + z1 * cy;
+        return { x: x2 * cz - y1 * sz, y: x2 * sz + y1 * cz, z: z2 };
+      };
+      const wpt = (lx, ly, lz) => {
+        const r = rot(lx, ly, lz);
+        return { x: gx + r.x, y: gy + r.y, z: Math.max(0.01, gz + r.z) };
+      };
+      const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
+
+      const shA = clamp01((0.44 - (gz - 0.14) * 0.14) * alpha);
+      const shS = Math.max(0.55, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      pushDraw(project(gx, gy, 0.01).vz + 10, () => {
+        drawPoly([
+          project(gx - hw * shS, gy - hh * shS, 0.01),
+          project(gx + hw * shS, gy - hh * shS, 0.01),
+          project(gx + hw * shS, gy + hh * shS, 0.01),
+          project(gx - hw * shS, gy + hh * shS, 0.01)
+        ], `rgba(8,12,18,${shA.toFixed(2)})`, null);
+      });
+
+      const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
+      const faceDefs = [
+        { name: 'sideB', n: [0, -1, 0], verts: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#9c732e' },
+        { name: 'sideT', n: [0,  1, 0], verts: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#9c732e' },
+        { name: 'sideR', n: [1,  0, 0], verts: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#9c732e' },
+        { name: 'sideL', n: [-1, 0, 0], verts: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#9c732e' },
+        { name: 'back',  n: [0,  0,-1], verts: [[-hw,hh,-ht],[hw,hh,-ht],[hw,-hh,-ht],[-hw,-hh,-ht]], col: '#9e7833' },
+        { name: 'front', n: [0,  0, 1], verts: [[-hw,-hh,ht],[hw,-hh,ht],[hw,hh,ht],[-hw,hh,ht]], col: frameCol },
+      ];
+      for (const fd of faceDefs) {
+        const wn = rot(fd.n[0], fd.n[1], fd.n[2]);
+        const ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
+        const mc = {
+          x: (ws[0].x + ws[1].x + ws[2].x + ws[3].x) * 0.25,
+          y: (ws[0].y + ws[1].y + ws[2].y + ws[3].y) * 0.25,
+          z: (ws[0].z + ws[1].z + ws[2].z + ws[3].z) * 0.25
+        };
+        const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
+        const dot = wn.x * toCam.x + wn.y * toCam.y + wn.z * toCam.z;
+        if (dot <= 0) continue;
+        const facing = dot / (Math.hypot(toCam.x, toCam.y, toCam.z) || 1);
+        const pts = ws.map(w => project(w.x, w.y, w.z));
+        const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
+        const ndl = clamp(0.62 + 0.45 * (wn.x * lightDir.x + wn.y * lightDir.y + wn.z * lightDir.z), 0.48, 1.15);
+
+        pushDraw(depth, () => {
+          ctx.save();
+          ctx.globalAlpha = clamp01(alpha);
+          if (fd.name === 'front') {
+            drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.5);
+            drawPoly([
+              ppt(-hw * 0.80, -hh * 0.82, ht + 0.008),
+              ppt( hw * 0.80, -hh * 0.82, ht + 0.008),
+              ppt( hw * 0.80,  hh * 0.82, ht + 0.008),
+              ppt(-hw * 0.80,  hh * 0.82, ht + 0.008)
+            ], art, '#5c431d', 1);
+            if (atk !== '' && facing > 0.24) {
+              const bl = ppt(-hw * 0.67, -hh * 0.67, ht + 0.02);
+              const br = ppt( hw * 0.67, -hh * 0.67, ht + 0.02);
+              pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
+              pxRect(br.x - 7, br.y - 7, 14, 14, hpCol);
+              ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
+              ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
+            }
+            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.78).toFixed(2)})`, null);
+          } else if (fd.name === 'back') {
+            drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.3);
+            drawPoly([
+              ppt(-hw * 0.80, -hh * 0.82, -ht - 0.008),
+              ppt( hw * 0.80, -hh * 0.82, -ht - 0.008),
+              ppt( hw * 0.80,  hh * 0.82, -ht - 0.008),
+              ppt(-hw * 0.80,  hh * 0.82, -ht - 0.008)
+            ], '#26303a', '#6e5224', 1);
+            drawPoly([
+              ppt(0, -hh * 0.42, -ht - 0.016),
+              ppt(hw * 0.38, 0, -ht - 0.016),
+              ppt(0, hh * 0.42, -ht - 0.016),
+              ppt(-hw * 0.38, 0, -ht - 0.016)
+            ], '#b88e3d', '#f4dc92', 1.1);
+          } else {
+            drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
+          }
+          ctx.restore();
+        });
+      }
+    }
+
+    // Outcome Track helper: Physical 6-piece or 10-piece metallic-bevel shatter inheriting (gx, gy, gz)
+    const shards6 = [
+      { ox: -0.22, oy: -0.26, vx: -1.35, vy: -1.45, vz: 3.6, rx: 4.5, ry: -3.2, col: '#3a546b' },
+      { ox:  0.22, oy: -0.26, vx:  1.45, vy: -1.30, vz: 4.1, rx: -3.8, ry: 4.1, col: '#486882' },
+      { ox: -0.24, oy:  0.02, vx: -1.65, vy:  0.15, vz: 3.3, rx: 5.1, ry: 2.9, col: '#2f4559' },
+      { ox:  0.24, oy:  0.02, vx:  1.60, vy:  0.25, vz: 3.8, rx: -4.4, ry: -3.6, col: '#425e75' },
+      { ox: -0.20, oy:  0.28, vx: -1.25, vy:  1.50, vz: 3.5, rx: 3.9, ry: -4.2, col: '#354d63' },
+      { ox:  0.20, oy:  0.28, vx:  1.35, vy:  1.40, vz: 4.2, rx: -4.8, ry: 3.4, col: '#4e6f8a' }
+    ];
+
+    function renderShatterOutcome(gx, gy, gz, dt, g, count = 6, reverse = false) {
+      const dur = count === 10 ? 0.92 : 0.68;
+      const u = clamp01(dt / dur);
+      const effT = reverse ? (1 - u) * dur : dt;
+      const alpha = reverse ? clamp01(u * 1.4) : clamp01(1 - Math.max(0, u - 0.65) / 0.35);
+      const list = count === 10
+        ? shards6.concat(shards6.slice(0, 4).map((s, idx) => ({
+            ox: s.ox * 0.6, oy: -s.oy * 0.6, vx: -s.vx * 0.85, vy: s.vy * 1.15, vz: s.vz * 1.18,
+            rx: -s.rx, ry: s.ry, col: idx % 2 === 0 ? '#ff9c42' : '#c79b44'
+          })))
+        : shards6;
+
+      for (const s of list) {
+        const px = gx + s.ox + s.vx * effT;
+        const py = gy + s.oy + s.vy * effT;
+        let pz = gz + s.vz * effT - 0.5 * g * effT * effT;
+        if (pz < 0.04) {
+          // Single elastic ground bounce (e = 0.38)
+          const tLand = (s.vz + Math.sqrt(s.vz * s.vz + 2 * g * Math.max(0, gz - 0.04))) / g;
+          const bt = Math.max(0, effT - tLand);
+          const vBounce = Math.sqrt(s.vz * s.vz + 2 * g * Math.max(0, gz - 0.04)) * 0.38;
+          pz = Math.max(0.04, 0.04 + vBounce * bt - 0.5 * g * bt * bt);
+        }
+        const ang = s.rx * effT;
+        const hw = count === 10 ? 0.14 : 0.18, hh = count === 10 ? 0.16 : 0.21;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        const pts = [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([lx, ly]) =>
+          project(px + lx * ca - ly * sa, py + lx * sa + ly * ca, pz)
+        );
+        const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
+        pushDraw(depth, () => {
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          drawPoly(pts, s.col, '#f5d98e', 1.3);
+          ctx.restore();
+        });
+      }
+    }
+
+    function renderFreezeDome(gx, gy, gz, dt) {
+      const u = clamp01(dt / 0.64);
+      const r = 0.54, h = 0.42 * easeOutCubic(u);
+      const topPts = Array.from({ length: 8 }, (_, i) => {
+        const a = (i / 8) * Math.PI * 2 + 0.2;
+        return project(gx + Math.cos(a) * r * 0.72, gy + Math.sin(a) * r * 0.85, gz + h);
+      });
+      const botPts = Array.from({ length: 8 }, (_, i) => {
+        const a = (i / 8) * Math.PI * 2 + 0.2;
+        return project(gx + Math.cos(a) * r, gy + Math.sin(a) * r * 1.15, Math.max(0.02, gz - 0.06));
+      });
+      pushDraw(project(gx, gy, gz + h).vz - 1.5, () => {
+        for (let i = 0; i < 8; i++) {
+          const j = (i + 1) % 8;
+          drawPoly([botPts[i], botPts[j], topPts[j], topPts[i]], i % 2 === 0 ? 'rgba(130,224,255,0.42)' : 'rgba(92,190,242,0.46)', 'rgba(220,250,255,0.85)', 1.1);
+        }
+        drawPoly(topPts, 'rgba(186,242,255,0.52)', '#ffffff', 1.4);
+      });
+    }
+
+    function queuePopup(gx, gy, gz, text, color, p) {
+      if (p <= 0 || p >= 1) return;
+      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.65);
+      const a = p < 0.72 ? 1 : (1 - (p - 0.72) / 0.28);
+      pushDraw(pos.vz - 5, () => {
+        ctx.save(); ctx.globalAlpha = clamp01(a);
+        ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0d1218'; ctx.fillText(text, Math.round(pos.x + 1.5), Math.round(pos.y + 1.5));
+        ctx.fillStyle = color; ctx.fillText(text, Math.round(pos.x), Math.round(pos.y));
+        ctx.restore();
+      });
+    }
+
+    function updateHud() {
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+      hudTag.textContent = `当前组合：${M.DELIVERY_DEFS[selD.value].label.split('·')[1].trim()} → ${M.IMPACT_DEFS[selI.value].label.split('·')[1].trim()} → ${M.REACTION_DEFS[selR.value].label.split('·')[1].trim()} → ${M.OUTCOME_DEFS[selO.value].label.split('·')[1].trim()}`;
+    }
+
+    function render(now) {
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
+      simTime += dt * host.timeScale;
+      cam.update();
+      ctx.clearRect(0, 0, W, H);
+
+      const g = host.gravity;
+      const dId = selD.value, iId = selI.value, rId = selR.value, oId = selO.value;
+      const isPierce = dId === 'pierce_dash';
+      const sx = 0, sy = -1.38, tx = 0, ty = 1.38;
+
+      // 1. Evaluate Delivery track
+      const del = M.evalDelivery(dId, simTime, { sx, sy, tx, ty, g });
+      const hitDt = simTime - del.tHit;
+
+      // 2. Evaluate Reaction track (receives impact vector from Delivery)
+      const rea = M.evalReaction(rId, hitDt, { tx, ty, dirX: del.dirX, dirY: del.dirY, g });
+
+      // 3. Camera shake from Impact + Reaction
+      const impDef = M.IMPACT_DEFS[iId];
+      let shake = rea.shake;
+      if (hitDt >= 0 && hitDt < 0.24 && impDef.shake) {
+        shake = Math.max(shake, (1 - hitDt / 0.24) * impDef.shake);
+      }
+      cam.state.shakeX = shake * Math.sin(simTime * 160);
+      cam.state.shakeY = shake * Math.cos(simTime * 180);
+
+      // Board glows
+      const glows = [];
+      if (hitDt >= 0 && hitDt < 0.65 && iId !== 'none') {
+        const ga = 1 - hitDt / 0.65;
+        const isHeal = iId === 'heal_burst';
+        glows.push({
+          c: 0, r: 1, a: ga,
+          fill: isHeal ? `rgba(78,232,141,${(ga*0.24).toFixed(2)})` : `rgba(255,148,68,${(ga*0.24).toFixed(2)})`,
+          stroke: isHeal ? `rgba(154,255,194,${ga.toFixed(2)})` : `rgba(255,216,120,${ga.toFixed(2)})`
+        });
+      }
+      drawBoard(glows);
+
+      // Front-row decoy when testing pierce_dash
+      if (isPierce) {
+        const frontLaunch = PasswatchStage.evalUpwardLaunch(del.frontFlipDt, {
+          mode: 'pierce_flip', g, baseX: 0, baseY: 0, baseZ: 0.14, peakZ: 1.85, flipSign: -1
+        });
+        queueCard3D({
+          gx: frontLaunch.gx, gy: frontLaunch.gy, gz: frontLaunch.gz,
+          pitchX: frontLaunch.pitchX, rollY: frontLaunch.rollY, yawZ: frontLaunch.yawZ,
+          art: '#4c3e5e', atk: '2', hp: del.frontFlipDt >= 0 ? '1' : '5',
+          flash: frontLaunch.flash, flashCol: '255,96,96'
+        });
+      }
+
+      // Attacker card (if delivery has a caster/attacker)
+      if (dId !== 'none') {
+        queueCard3D({
+          gx: del.ax, gy: del.ay, gz: del.az,
+          pitchX: del.apitch, rollY: del.aroll, yawZ: del.ayaw,
+          art: dId === 'heal_arc' ? '#365866' : '#5e3828',
+          atk: dId === 'heal_arc' ? '2' : '5', hp: '6',
+          flash: del.aFlash, flashCol: del.aFlashCol
+        });
+      }
+
+      // Delivery visuals: projectile / beam / healArc
+      if (del.projectile && del.projectile.kind === 'fireball') {
+        const pr = del.projectile;
+        for (const tr of pr.trail) {
+          const tp = project(tr.x, tr.y, tr.z);
+          const sz = Math.max(3, (1 - tr.k / 12) * 10);
+          pushDraw(tp.vz - 0.3, () => pxRect(tp.x - sz * 0.5, tp.y - sz * 0.5, sz, sz, tr.k <= 4 ? 'rgba(255,180,68,0.85)' : 'rgba(232,78,32,0.65)'));
+        }
+        const pp = project(pr.x, pr.y, pr.z);
+        const rPx = Math.max(8, pp.s * 0.36 * pr.scale);
+        pushDraw(pp.vz - 1.1, () => {
+          pxRect(pp.x - rPx * 0.78, pp.y - rPx * 0.78, rPx * 1.56, rPx * 1.56, '#ff8e2b');
+          pxRect(pp.x - rPx * 0.50, pp.y - rPx * 0.50, rPx, rPx, '#ffd859');
+          pxRect(pp.x - rPx * 0.25, pp.y - rPx * 0.25, rPx * 0.50, rPx * 0.50, '#fffbe0');
+        });
+      }
+
+      if (del.beam) {
+        const bm = del.beam;
+        const p0 = project(bm.x0, bm.y0, bm.z0), p1 = project(bm.x1, bm.y1, bm.z1);
+        const env = Math.sin(bm.u * Math.PI);
+        pushDraw(p1.vz - 1.2, () => {
+          ctx.lineCap = 'round';
+          if (bm.kind === 'dragon') {
+            ctx.strokeStyle = `rgba(255,102,32,${(env * 0.55).toFixed(2)})`; ctx.lineWidth = 26 * env;
+            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+            ctx.strokeStyle = `rgba(255,224,116,${(env * 0.90).toFixed(2)})`; ctx.lineWidth = 10 * env;
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = `rgba(88,224,255,${(env * 0.45).toFixed(2)})`; ctx.lineWidth = (bm.kind === 'orbital' ? 36 : 18) * env;
+            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+            ctx.strokeStyle = `rgba(244,254,255,${(env * 0.96).toFixed(2)})`; ctx.lineWidth = (bm.kind === 'orbital' ? 8 : 4) * env;
+            ctx.stroke();
+          }
+        });
+      }
+
+      if (del.healArc && del.healArc.headU > del.healArc.tailU + 0.02) {
+        const ha = del.healArc;
+        const SEG = 14;
+        const pt = (u) => project(
+          ha.x0 + (ha.x1 - ha.x0) * u - Math.sin(u * Math.PI) * 0.32,
+          ha.y0 + (ha.y1 - ha.y0) * u,
+          0.34 + Math.sin(u * Math.PI) * 0.92
+        );
+        pushDraw(project(tx, (sy + ty) * 0.5, 0.8).vz - 0.5, () => {
+          ctx.lineCap = 'round';
+          for (let i = 0; i < SEG; i++) {
+            const u0 = ha.tailU + (ha.headU - ha.tailU) * (i / SEG);
+            const u1 = ha.tailU + (ha.headU - ha.tailU) * ((i + 1) / SEG);
+            const gu = (i + 0.5) / SEG;
+            const p0 = pt(u0), p1 = pt(u1);
+            ctx.strokeStyle = `rgba(78,232,141,${(0.12 + 0.78 * gu).toFixed(2)})`;
+            ctx.lineWidth = 3 + 6 * gu;
+            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+            ctx.strokeStyle = `rgba(255,246,184,${(0.18 + 0.80 * gu).toFixed(2)})`;
+            ctx.lineWidth = 1.2 + 2.2 * gu;
+            ctx.stroke();
+          }
+        });
+      }
+
+      // 4. Target card & Outcome handoff
+      const isShatter = oId === 'shatter_6' || oId === 'shatter_10';
+      const isReborn = oId === 'reborn';
+      const outcomeActive = rea.readyForOutcome && oId !== 'none';
+      const outDt = rea.handoffDt;
+
+      let showTargetCard = true;
+      let targetAlpha = 1;
+      if (outcomeActive && isShatter) {
+        showTargetCard = false;
+        renderShatterOutcome(rea.gx, rea.gy, rea.gz, outDt, g, oId === 'shatter_10' ? 10 : 6, false);
+      } else if (outcomeActive && isReborn) {
+        if (outDt < 0.48) {
+          showTargetCard = false;
+          renderShatterOutcome(rea.gx, rea.gy, rea.gz, outDt, g, 6, false);
+        } else if (outDt < 0.96) {
+          showTargetCard = false;
+          renderShatterOutcome(rea.gx, rea.gy, rea.gz, outDt - 0.48, g, 6, true);
+        } else {
+          targetAlpha = clamp01((outDt - 0.96) / 0.22);
+        }
+      }
+
+      if (showTargetCard) {
+        const isHeal = iId === 'heal_burst' || dId === 'heal_arc';
+        queueCard3D({
+          gx: rea.gx, gy: rea.gy, gz: rea.gz,
+          pitchX: rea.pitchX, rollY: rea.rollY, yawZ: rea.yawZ,
+          art: '#364d63', atk: '4',
+          hp: hitDt < 0.03 ? '5' : (isReborn && outDt >= 0.96 ? '1' : (isHeal ? '8' : (isShatter ? '0' : '1'))),
+          hpCol: isHeal && hitDt >= 0.03 ? '#2da866' : '#bf373f',
+          flash: rea.flash,
+          flashCol: isHeal ? '180,255,210' : '255,220,136',
+          alpha: targetAlpha
+        });
+      }
+
+      if (outcomeActive && oId === 'freeze' && showTargetCard) {
+        renderFreezeDome(rea.gx, rea.gy, rea.gz, outDt);
+      }
+
+      // Lifesteal return arcs from target back to attacker
+      if (outcomeActive && oId === 'lifesteal' && outDt < 0.56) {
+        const lu = outDt / 0.56;
+        for (let i = 0; i < 7; i++) {
+          const su = clamp01((lu - i * 0.04) / 0.72);
+          if (su <= 0 || su >= 1) continue;
+          const side = (i % 2 === 0 ? 1 : -1) * (0.35 + (i % 3) * 0.22);
+          const lx = rea.gx + (sx - rea.gx) * su + Math.sin(su * Math.PI) * side;
+          const ly = rea.gy + (sy - rea.gy) * su;
+          const lz = 0.28 + Math.sin(su * Math.PI) * (0.85 + (i % 3) * 0.22);
+          const lp = project(lx, ly, lz);
+          pushDraw(lp.vz - 1, () => {
+            pxRect(lp.x - 3, lp.y - 3, 6, 6, '#ff4d6d');
+            pxRect(lp.x - 1.5, lp.y - 1.5, 3, 3, '#ffe484');
+          });
+        }
+        if (lu > 0.72) queuePopup(sx, sy, 0.52, '+3', '#7dffae', clamp01((lu - 0.72) / 0.28));
+      }
+
+      // 5. Impact visuals (Shockwave / Fire blast / Shield block / Heal burst)
+      if (hitDt >= 0 && hitDt < 0.62 && iId !== 'none') {
+        const iu = hitDt / 0.62, ia = 1 - iu;
+        const isHeal = iId === 'heal_burst';
+        const isFire = iId === 'fire_blast';
+        const isShield = iId === 'shield_break';
+        const r = 0.26 + easeOutCubic(iu) * (iId === 'hit_heavy' || isFire ? 1.45 : 0.98);
+        const ringPts = Array.from({ length: isHeal ? 8 : 14 }, (_, k) => {
+          const a = (k / (isHeal ? 8 : 14)) * Math.PI * 2;
+          return project(rea.gx + Math.cos(a) * r, rea.gy + Math.sin(a) * r, 0.05);
+        });
+        pushDraw(project(rea.gx, rea.gy, 0.05).vz + 2, () => {
+          const stroke = isHeal ? `rgba(78,232,141,${(ia*0.92).toFixed(2)})`
+            : (isFire ? `rgba(255,168,64,${(ia*0.95).toFixed(2)})`
+            : (isShield ? `rgba(255,226,112,${(ia*0.95).toFixed(2)})` : `rgba(255,232,156,${(ia*0.9).toFixed(2)})`));
+          const fill = isHeal ? `rgba(78,232,141,${(ia*0.18).toFixed(2)})` : (isFire ? `rgba(255,96,32,${(ia*0.24).toFixed(2)})` : null);
+          drawPoly(ringPts, fill, stroke, 2.0);
+        });
+        if (isHeal) {
+          for (let k = 0; k < 10; k++) {
+            const ang = (k / 10) * Math.PI * 2 + iu * 1.4;
+            const mp = project(rea.gx + Math.cos(ang) * 0.42, rea.gy + Math.sin(ang) * 0.42, rea.gz + 0.1 + iu * 0.85);
+            pushDraw(mp.vz - 1, () => {
+              pxRect(mp.x - 2, mp.y, 5, 1, '#5cf29b');
+              pxRect(mp.x, mp.y - 2, 1, 5, '#ffe484');
+            });
+          }
+        }
+      }
+
+      if (hitDt >= 0.03) {
+        const isHeal = iId === 'heal_burst' || dId === 'heal_arc';
+        const isShield = iId === 'shield_break';
+        const label = isShield ? '格挡' : (isHeal ? '+3' : (iId === 'hit_heavy' || iId === 'fire_blast' ? '-6' : '-4'));
+        const col = isShield ? '#ffe278' : (isHeal ? '#7dffae' : '#ff944d');
+        queuePopup(rea.gx, rea.gy, Math.max(0.55, rea.gz + 0.34), label, col, clamp01((hitDt - 0.03) / 0.76));
+      }
+
+      const TOTAL = del.tHit + Math.max(1.25, rea.dur + (oId !== 'none' ? 0.95 : 0.45));
+      if (hitDt < 0) phaseTag.textContent = `1·起手投射 (${(del.tHit - simTime).toFixed(2)}s 命中)`;
+      else if (!rea.readyForOutcome) phaseTag.textContent = '2·命中 + 3·物理响应中';
+      else phaseTag.textContent = oId !== 'none' ? '4·终局/状态接管完成' : '响应落定';
+
+      flushQueue();
+      return TOTAL;
+    }
+
+    [selD, selI, selR, selO].forEach(el => el.addEventListener('change', () => { simTime = 0; updateHud(); }));
+    document.querySelectorAll('.preset-btn').forEach(b => b.addEventListener('click', () => applyPreset(b.dataset.preset)));
+    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateHud(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateHud(); });
+
+    updateHud();
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
