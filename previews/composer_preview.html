@@ -69,7 +69,7 @@
       </div>
       <div class="preset-row">
         <span class="preset-lbl">快捷预设：</span>
-        <button class="preset-btn" data-preset="fireball_shatter">🔥 火球+360°抛翻+6片崩碎</button>
+        <button class="preset-btn" data-preset="fireball_shatter">🔥 火球+原地360°抛翻+6片崩碎</button>
         <button class="preset-btn" data-preset="pierce_shatter">🗡️ 穿刺+双格+后排崩碎</button>
         <button class="preset-btn" data-preset="heavy_lifesteal">🩸 重击+吸血回流</button>
         <button class="preset-btn" data-preset="heal_cast">💚 治疗光弧+回春星屑</button>
@@ -670,6 +670,8 @@
       else phaseTag.textContent = oId !== 'none' ? '4·终局/状态接管完成' : '响应落定';
 
       flushQueue();
+      if (host.autoLoop && simTime > TOTAL) simTime = 0;
+      camTag.textContent = `t=${simTime.toFixed(2)}s · g=${g} · 原地零水平位移`;
       return TOTAL;
     }
 

@@ -53,7 +53,6 @@
     function clamp01(x) { return clamp(x, 0, 1); }
     function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
     function easeInCubic(x) { return x * x * x; }
-    function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
     function project(x, y, z) { return cam.project(x, y, z); }
 
     function drawPoly(pts, fill, stroke, lw = 1) {
@@ -152,7 +151,6 @@
       }
     }
 
-    // Legendary Dragon 3D Card with gold-trimmed 45-deg bevel & top dragon-crown emblem
     function queueLegendaryCard(opts) {
       const {
         gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
@@ -175,7 +173,6 @@
       };
       const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
 
-      // Dynamic shadow closing as dragon slams down
       const shA = clamp01((0.52 - (gz - 0.14) * 0.11) * alpha);
       const shS = Math.max(0.45, 1.0 - Math.max(0, gz - 0.14) * 0.10);
       pushDraw(project(gx, gy, 0.01).vz + 10, () => {
@@ -196,7 +193,7 @@
       ];
       for (const sd of sideDefs) {
         const wn = rot(sd.n[0], sd.n[1], sd.n[2]);
-        const ws = fdVerts = sd.verts.map(v => wpt(v[0], v[1], v[2]));
+        const ws = sd.verts.map(v => wpt(v[0], v[1], v[2]));
         const mc = { x: (ws[0].x+ws[2].x)*0.5, y: (ws[0].y+ws[2].y)*0.5, z: (ws[0].z+ws[2].z)*0.5 };
         const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
         if (wn.x*toCam.x + wn.y*toCam.y + wn.z*toCam.z <= 0) continue;
@@ -212,14 +209,12 @@
         ctx.save();
         ctx.globalAlpha = clamp01(alpha);
         drawPoly(topPts, pal.frameCol, pal.rimCol, 1.8);
-        // Inner filigree border
         drawPoly([
           ppt(-hw*0.86, -hh*0.86, ht+0.006),
           ppt( hw*0.86, -hh*0.86, ht+0.006),
           ppt( hw*0.86,  hh*0.86, ht+0.006),
           ppt(-hw*0.86,  hh*0.86, ht+0.006)
         ], '#3b2810', pal.rimCol, 1.0);
-        // Art panel
         drawPoly([
           ppt(-hw*0.78, -hh*0.80, ht+0.012),
           ppt( hw*0.78, -hh*0.80, ht+0.012),
@@ -227,7 +222,6 @@
           ppt(-hw*0.78,  hh*0.80, ht+0.012)
         ], pal.art, '#6e4e1c', 1.0);
 
-        // Pixel dragon-wing silhouette motif inside card art
         drawPoly([
           ppt(0, -hh*0.36, ht+0.018),
           ppt(hw*0.54, hh*0.18, ht+0.018),
@@ -237,7 +231,6 @@
           ppt(-hw*0.54, hh*0.18, ht+0.018)
         ], pal.crestCol, pal.rimCol, 1.1);
 
-        // Legendary top dragon-crown emblem
         const cr = [
           ppt(-0.22, hh + 0.01, ht + 0.014),
           ppt(-0.12, hh + 0.14, ht + 0.018),
@@ -249,7 +242,6 @@
         const gem = ppt(0, hh + 0.06, ht + 0.022);
         pxRect(gem.x - 2.5, gem.y - 2.5, 5, 5, crownBloom > 0.2 ? '#ffffff' : pal.ringHex);
 
-        // Stats badges (8 / 8)
         const bl = ppt(-hw*0.66, -hh*0.66, ht+0.024);
         const br = ppt( hw*0.66, -hh*0.66, ht+0.024);
         pxRect(bl.x - 7.5, bl.y - 7.5, 15, 15, '#cf7e22');
@@ -274,12 +266,6 @@
       const pal = PALETTES[variant] || PALETTES.ember;
       const g = host.gravity;
 
-      // Timeline:
-      // 0.00 - 0.34s : Octagonal dragon-seal rune expands on center tile + skyward light pillar omen
-      // 0.34 - 0.62s : Dragon card dives from high altitude (z = 4.2 -> 0.14) along g-accelerated arc
-      // 0.62 - 0.71s : 0.09s Heavy Hit-Stop + Ground crater ring + twin pixel dragon-wing shockwaves
-      // 0.71 - 1.15s : Secondary tile settle bounce + neighboring unit awe tremor + rising dragon embers
-      // 1.15 - 1.75s : Majestic idle crown gleam
       const T_SEAL = 0.34;
       const T_SLAM = 0.62;
       const T_STOP = 0.71;
@@ -287,17 +273,13 @@
 
       const slamDt = t - T_SLAM;
 
-      // Neighboring ally card on left tile reacts to heavy landing shockwave
-      let allyZ = 0.14, allyPitch = 0, allyRoll = 0, allyX = -1.24;
-      if (slamDt >= 0 && slamDt < 0.42) {
-        const u = slamDt / 0.42;
-        const hop = Math.sin(Math.min(1, u * 1.6) * Math.PI) * 0.14 * (1 - u * 0.5);
-        allyZ = 0.14 + hop;
-        allyRoll = -Math.sin(u * Math.PI * 2) * 0.14 * (1 - u);
-        allyX = -1.24 - Math.sin(u * Math.PI) * 0.08;
+      // Neighboring ally card on left tile reacts strictly in-place (zero horizontal displacement, zero jump)
+      let allyRoll = 0;
+      if (slamDt >= 0 && slamDt < 0.34) {
+        const u = slamDt / 0.34;
+        allyRoll = -Math.sin(u * Math.PI * 2) * 0.12 * (1 - u);
       }
 
-      // Camera shake on slam
       let shake = 0;
       if (slamDt >= 0 && slamDt < 0.09) shake = 7.4;
       else if (slamDt >= 0.09 && slamDt < 0.36) shake = (1 - (slamDt - 0.09) / 0.27) * 5.6;
@@ -309,9 +291,8 @@
       const dip = (slamDt >= 0 && slamDt < 0.28) ? Math.sin((slamDt / 0.28) * Math.PI) : 0;
       drawBoard(glow, dip, pal);
 
-      // Neighboring ally card (provides scale & shockwave contrast)
       queueLegendaryCard({
-        gx: allyX, gy: 0, gz: allyZ, pitchX: allyPitch, rollY: allyRoll,
+        gx: -1.24, gy: 0, gz: 0.14, pitchX: 0, rollY: allyRoll,
         pal: {
           art: '#334d63', frameCol: '#c79b44', rimCol: '#f7df94', sideCol: '#9c732e',
           rgb: '255,220,120', coreRgb: '255,250,220', ringHex: '#ffd86b', crestCol: '#4a7090'
@@ -319,7 +300,6 @@
         atk: '3', hp: '4', flash: 0
       });
 
-      // 1. Ground Legendary Octagonal Dragon Seal + Vertical Sky Pillar (0.00 - 0.68s)
       if (t < 0.72) {
         const runeA = t < T_SLAM ? easeOutCubic(sealU) : (1 - (t - T_SLAM) / 0.10);
         const rOuter = 0.95 - easeOutCubic(sealU) * 0.24;
@@ -338,7 +318,6 @@
           drawPoly(oct2, null, `rgba(${pal.rgb},${(runeA * 0.85).toFixed(2)})`, 1.5);
         });
 
-        // Skyward summoning column before dive
         const colEnv = t < T_SEAL ? Math.sin(sealU * Math.PI * 0.85) : clamp01(1 - (t - T_SEAL) / 0.24);
         const pB = project(0, 0, 0.08), pT = project(0, 0, 4.8);
         pushDraw(pB.vz - 0.8, () => {
@@ -350,24 +329,22 @@
         });
       }
 
-      // 2. Dragon Card Dive & Heavy Slam Physics
+      // Strictly vertical high-altitude dive (gx = 0, gy = 0, zero horizontal slide)
       if (t >= T_SEAL) {
-        let dz = 0.14, dy = 0, dpitch = 0, droll = 0, dflash = 0, dalpha = 1;
+        let dz = 0.14, dpitch = 0, droll = 0, dflash = 0, dalpha = 1;
         if (t < T_SLAM) {
           const u = (t - T_SEAL) / (T_SLAM - T_SEAL);
           const fall = easeInCubic(u);
           dz = 4.10 * (1 - fall) + 0.14 * fall;
-          dy = -0.32 * (1 - fall);
-          dpitch = 0.42 * (1 - fall);
-          droll = -0.14 * (1 - fall);
+          dpitch = 0.38 * (1 - fall);
+          droll = -0.12 * (1 - fall);
           dalpha = clamp01(u * 3.5);
           dflash = 0.35 * (1 - u);
 
-          // Speed streaks trailing behind diving legendary card
           for (let k = -2; k <= 2; k++) {
             const sx = k * 0.18;
-            const p0 = project(sx, dy, dz + 0.15);
-            const p1 = project(sx, dy - 0.18, dz + 1.15);
+            const p0 = project(sx, 0, dz + 0.15);
+            const p1 = project(sx, 0, dz + 1.15);
             pushDraw(p0.vz - 0.5, () => {
               ctx.strokeStyle = `rgba(${pal.coreRgb},0.65)`;
               ctx.lineWidth = k === 0 ? 3 : 1.8;
@@ -375,31 +352,27 @@
             });
           }
         } else if (slamDt < 0.09) {
-          // 0.09s Heavy Hit-Stop on tile impact
           dz = 0.12;
           dpitch = 0.05;
           dflash = 1.0;
         } else if (slamDt < 0.36) {
-          // Crisp low secondary bounce ("轰-嗒" heavy slab clack)
           const bu = (slamDt - 0.09) / 0.27;
           const bEnv = Math.sin(bu * Math.PI) * (1 - bu * 0.4);
-          dz = 0.14 + 0.095 * bEnv;
+          dz = 0.14 + 0.085 * bEnv;
           dpitch = -0.09 * bEnv;
           dflash = Math.max(0, 1 - (slamDt - 0.09) / 0.14) * 0.72;
         } else {
-          // Crown shimmer pulse
           const idleU = clamp01((slamDt - 0.36) / 0.45);
           dflash = Math.sin(idleU * Math.PI) * 0.22;
         }
 
         queueLegendaryCard({
-          gx: 0, gy: dy, gz: dz, pitchX: dpitch, rollY: droll,
+          gx: 0, gy: 0, gz: dz, pitchX: dpitch, rollY: droll,
           pal, atk: '8', hp: '8', flash: dflash, alpha: dalpha,
           crownBloom: slamDt > 0.15 ? Math.sin(clamp01((slamDt - 0.15) / 0.5) * Math.PI) : 0
         });
       }
 
-      // 3. Impact Twin Shockwaves + Pixel Dragon-Wing Flare + Embers
       if (slamDt >= 0 && slamDt < 0.76) {
         const u = slamDt / 0.76, a = 1 - u;
         const r1 = 0.34 + easeOutCubic(u) * 1.75;
@@ -417,7 +390,6 @@
           drawPoly(w2, null, `rgba(${pal.rgb},${(a * 0.88).toFixed(2)})`, 1.7);
         });
 
-        // Twin pixel dragon wings unfolding on either side of card at impact
         if (slamDt < 0.48) {
           const wu = slamDt / 0.48, wa = 1 - wu;
           const span = 0.52 + easeOutCubic(wu) * 1.05;
@@ -435,7 +407,6 @@
           }
         }
 
-        // Radial sparks & rising dragon embers
         for (const sp of wingSparks) {
           const sx3 = Math.cos(sp.a) * u * 1.65 * sp.spd;
           const sy3 = Math.sin(sp.a) * u * 1.65 * sp.spd;
@@ -446,7 +417,7 @@
       }
 
       if (t < T_SEAL) phaseTag.textContent = '八角龙纹法阵与通天光柱';
-      else if (t < T_SLAM) phaseTag.textContent = `高空重力俯冲 (g=${g})`;
+      else if (t < T_SLAM) phaseTag.textContent = `垂直高空重力俯冲 (g=${g})`;
       else if (t < T_STOP) phaseTag.textContent = '0.09s 龙威重砸定帧';
       else if (slamDt < 0.36) phaseTag.textContent = '龙翼光纹展开与二次磕地';
       else phaseTag.textContent = `${pal.name} (8/8) 降临落定`;
@@ -458,7 +429,7 @@
     function updateUI() {
       document.querySelectorAll('.var-btn').forEach(b => b.classList.toggle('active', b.dataset.variant === variant));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
-      hudTag.textContent = '传奇龙单位入场：八角龙纹法阵 → 高空重力俯冲砸阵 → 0.09s 重定帧 + 双翼光纹展开 + 震波震颤邻牌';
+      hudTag.textContent = '传奇龙单位入场：八角龙纹法阵 → 垂直高空重力俯冲砸阵 → 0.09s 重定帧 + 双翼光纹展开（无水平位移）';
     }
 
     function render(now) {
@@ -469,7 +440,7 @@
       ctx.clearRect(0, 0, W, H);
       const total = renderLegendaryDragon(simTime);
       if (host.autoLoop && simTime > total) simTime = 0;
-      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      camTag.textContent = cam.hudText ? cam.hudText(host.timeScale, host.gravity) : `t=${simTime.toFixed(2)}s · g=${host.gravity}`;
       requestAnimationFrame(render);
     }
 

@@ -9,7 +9,7 @@
   // Passwatch 4-Track Atomic Motion & VFX Modules (Godot 4.7 MotionRig契约)
   // Track 1: Delivery  (起手与弹道投射 -> 输出 t_hit / 冲击向量 / 攻击者位姿)
   // Track 2: Impact    (命中定帧 / 冲击波 / 格挡碎裂 / 治疗爆发 -> 纯空间VFX)
-  // Track 3: Reaction  (受击物理响应: 阻尼回弹 / 360°抛翻 / 滑退微弹 -> 输出接管位姿)
+  // Track 3: Reaction  (受击物理响应: 原地吃劲后仰阻尼回弹 / 原地360°抛翻 -> 输出接管位姿)
   // Track 4: Outcome   (终局与状态: 6片崩碎 / 10片终局崩碎 / 晶化 / 冻结 / 吸血 / 复生)
   // =========================================================================
 
@@ -35,10 +35,9 @@
   };
 
   const REACTION_DEFS = {
-    none: { label: '无位移响应（静止受击）' },
-    recoil: { label: 'R_Recoil · 重心吃劲后仰阻尼回弹', dur: 0.44 },
-    upward_flip: { label: 'R_UpwardFlip · 360° 真双面抛翻' },
-    bounce_slide: { label: 'R_BounceSlide · 冲量低空滑退微弹', dur: 0.48 }
+    none: { label: '无受击动作（静止受击）' },
+    recoil: { label: 'R_Recoil · 原地吃劲后仰阻尼回弹', dur: 0.44 },
+    upward_flip: { label: 'R_UpwardFlip · 原地 360° 真双面抛翻' }
   };
 
   const OUTCOME_DEFS = {
@@ -68,7 +67,7 @@
       projectile: null,
       beam: null,
       healArc: null,
-      frontFlipDt: -1 // used by pierce_dash to launch front-row decoy
+      frontFlipDt: -1
     };
 
     if (id === 'none') {
@@ -118,7 +117,6 @@
     }
 
     if (id === 'pierce_dash') {
-      // Two-stage physical pierce: 0.34s launches front blocker, 0.54s passes through front tile to hit rear target
       const tFront = 0.34;
       const tHit = 0.54;
       out.tHit = tHit;
@@ -291,7 +289,7 @@
     return out;
   }
 
-  // Track 3: Evaluate physical target reaction (outputs live pose for Track 4 Outcome handoff)
+  // Track 3: Evaluate physical target reaction (strictly in-place: zero horizontal drift)
   function evalReaction(id, hitDt, ctx) {
     const { tx, ty, dirX, dirY, g, intensity = 1.0 } = ctx;
     const baseZ = 0.14;
@@ -300,7 +298,7 @@
       pitchX: 0, rollY: 0, yawZ: 0,
       flash: 0, flashCol: '255,244,210',
       shake: 0, landP: -1,
-      handoffDt: 0, // elapsed time when Outcome (e.g. shatter) takes over
+      handoffDt: 0,
       readyForOutcome: hitDt >= 0,
       dur: 0.44
     };
@@ -317,64 +315,47 @@
     }
 
     if (id === 'recoil') {
-      // Heavy-slab damped physical recoil:
-      // 1) 0..0.06s Hit-stop compression + snap whip back (front edge kicks up, rear edge digs in)
-      // 2) 0.06..0.24s Decelerating slide to peak displacement + micro-shudder (damped 28Hz vibration)
-      // 3) 0.24..0.44s Damped magnetic return + crisp double-tap settle onto stone tile (no symmetric sine float)
+      // Strictly in-place (gx = tx, gy = ty) damped rear-hinged pitch-up & clack-back:
+      // Card stays anchored to its tile center, snaps front edge upward on impact, and settles cleanly.
       const dur = 0.44;
       const scale = clamp(intensity, 0.55, 1.45);
-      const maxSlide = 0.34 * scale;
-      const maxTilt = 0.42 * scale;
+      const maxTilt = 0.44 * scale;
       const peakT = 0.11;
       out.dur = dur;
 
       if (hitDt < dur) {
-        let slideK = 0;
         let tiltK = 0;
         let liftZ = 0;
-        let shudder = 0;
 
         if (hitDt < 0.045) {
-          // Instant impulse snap (fast attack, slight downward compression before front edge lifts)
           const u = easeOutCubic(hitDt / 0.045);
-          slideK = 0.62 * u;
           tiltK = 0.85 * u;
           liftZ = 0.035 * u;
-          shudder = Math.sin(hitDt * 240) * 0.032 * scale;
         } else if (hitDt < peakT) {
-          // Momentum carry to peak with high-frequency structural shudder
           const u = easeOutCubic((hitDt - 0.045) / (peakT - 0.045));
-          slideK = 0.62 + 0.38 * u;
           tiltK = 0.85 + 0.15 * u;
           liftZ = 0.035 + 0.045 * u;
-          shudder = Math.sin(hitDt * 220) * 0.024 * (1 - u * 0.5) * scale;
         } else if (hitDt < 0.32) {
-          // Damped return to board with slight forward overshoot
           const u = (hitDt - peakT) / (0.32 - peakT);
           const ease = easeInOutQuad(u);
-          slideK = (1 - ease) - Math.sin(u * Math.PI) * 0.08;
           tiltK = (1 - ease) - Math.sin(u * Math.PI) * 0.16;
           liftZ = 0.08 * (1 - u);
         } else {
-          // Crisp secondary front-edge clack on tile ("啪-嗒" micro-bounce)
           const u = (hitDt - 0.32) / (dur - 0.32);
           const bounceEnv = Math.sin(u * Math.PI) * (1 - u);
-          slideK = -0.04 * (1 - u);
           tiltK = -0.10 * bounceEnv;
           liftZ = 0.022 * bounceEnv;
           out.landP = clamp01(u * 1.4);
         }
 
-        // Cross-axis asymmetric twist so card feels like a real rigid slab struck off-center
-        const twist = Math.sin(Math.min(1, hitDt / 0.24) * Math.PI) * 0.13 * scale;
-        out.gx = tx + dirX * (slideK * maxSlide) - dirY * shudder;
-        out.gy = ty + dirY * (slideK * maxSlide) + dirX * shudder;
+        const twist = Math.sin(Math.min(1, hitDt / 0.24) * Math.PI) * 0.12 * scale;
+        out.gx = tx;
+        out.gy = ty;
         out.gz = baseZ + Math.max(0, liftZ);
         out.pitchX = -dirY * (tiltK * maxTilt);
         out.rollY = dirX * (tiltK * maxTilt * 0.85);
         out.yawZ = (dirX * 0.5 - dirY * 0.5) * twist;
 
-        // Two-stage hit flash: searing hot-white core (0..0.06s) -> warm ember decay (0.06..0.18s)
         if (hitDt < 0.06) {
           out.flash = 0.96;
           out.flashCol = '255,252,240';
@@ -392,30 +373,8 @@
       return out;
     }
 
-    if (id === 'bounce_slide') {
-      const dur = 0.48;
-      out.dur = dur;
-      if (hitDt < dur) {
-        const u = hitDt / dur;
-        const slide = easeOutCubic(Math.min(1, u * 1.4)) * (1 - Math.max(0, u - 0.55) / 0.45 * 0.55);
-        const hop = Math.sin(Math.min(1, u * 1.35) * Math.PI) * 0.32;
-        out.gx = tx + dirX * slide * 0.42;
-        out.gy = ty + dirY * slide * 0.42;
-        out.gz = baseZ + hop;
-        out.pitchX = -dirY * Math.sin(u * Math.PI) * 0.42;
-        out.rollY = dirX * Math.sin(u * Math.PI) * 0.34;
-        out.flash = hitDt < 0.16 ? (1 - hitDt / 0.16) * 0.85 : 0;
-        out.landP = u > 0.68 ? clamp01((u - 0.68) / 0.32) : -1;
-        out.readyForOutcome = u >= 0.68;
-        out.handoffDt = Math.max(0, hitDt - dur * 0.68);
-      } else {
-        out.readyForOutcome = true;
-        out.handoffDt = hitDt - dur * 0.68;
-      }
-      return out;
-    }
-
     if (id === 'upward_flip') {
+      // Strictly in-place vertical launch + true double-sided 360-deg flip (no horizontal shift)
       const launch = window.PasswatchStage.evalUpwardLaunch(hitDt, {
         mode: 'shockwave',
         g,
@@ -423,8 +382,6 @@
         baseY: ty,
         baseZ,
         peakZ: 1.94,
-        knockX: dirX * 0.28,
-        knockY: dirY * 0.28,
         flipSign: -1
       });
       out.gx = launch.gx;
@@ -437,7 +394,6 @@
       out.shake = launch.shake;
       out.landP = launch.landP;
       out.dur = launch.T_ACTIVE;
-      // Outcome (e.g. shatter) seamlessly takes over on ground slam (hitDt >= T_AIR)
       out.readyForOutcome = hitDt >= launch.T_AIR;
       out.handoffDt = Math.max(0, hitDt - launch.T_AIR);
       return out;

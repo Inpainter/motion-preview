@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Passwatch · 战场机制 3D 预览</title>
+  <title>Passwatch · 战场专属机制 3D 预览</title>
   <script src="stage_runtime.js"></script>
 </head>
 <body>
   <div class="pw-wrap">
     <div class="pw-bar">
       <div class="pw-grp">
-        <button data-mode="tick" class="mode-btn">⏱ 时间锁推进</button>
-        <button data-mode="unlock" class="mode-btn">✦ 满格解锁产牌</button>
-        <button data-mode="trap" class="mode-btn">🪤 秘密 / 陷阱反制</button>
+        <button data-mode="tick" class="mode-btn">时间锁推进 (1/3→3/3)</button>
+        <button data-mode="unlock" class="mode-btn">时间锁满格晶化产牌</button>
+        <button data-mode="trap" class="mode-btn">秘密 / 陷阱 3D 反制</button>
       </div>
       <div class="pw-grp">
-        <button id="btn-play">▶ 触发</button>
+        <button id="btn-play">▶ 重播</button>
         <button id="btn-loop" class="on">⇄ 连播</button>
       </div>
     </div>
@@ -23,7 +23,7 @@
     <div class="pw-stage">
       <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
       <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
-      <div id="phase-tag" class="pw-hud pw-hud-tr">TIMELOCK</div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">READY</div>
       <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
     </div>
   </div>
@@ -36,48 +36,64 @@
     const phaseTag = document.getElementById('phase-tag');
     const camTag = document.getElementById('cam-tag');
 
-    let simTime = 0, tickStep = 1, lastNow = performance.now();
-
+    let simTime = 0, lastNow = performance.now();
+    let manualTicks = 1;
     const host = PasswatchStage.createHostBridge({
       onTune: () => updateUI(),
-      onReplay: () => { if (mode === 'tick') tickStep = (tickStep % 3) + 1; simTime = 0; },
+      onReplay: () => { simTime = 0; manualTicks = 1; },
       onCam: (preset) => cam.setPreset(preset)
     });
 
     let mode = host.params.mode || 'tick';
     const cam = PasswatchStage.createOrbitCamera(canvas, {
-      yaw: -0.32, pitch: 0.68, dist: 6.2, targetZ: 0.22, fovScale: 1.38, centerY: 0.55,
-      onClick: () => { if (mode === 'tick') tickStep = (tickStep % 3) + 1; simTime = 0; }
+      yaw: -0.34, pitch: 0.65, dist: 6.5, targetZ: 0.25, fovScale: 1.40, centerY: 0.56,
+      onClick: () => {
+        if (mode === 'tick') { manualTicks = (manualTicks % 3) + 1; simTime = 0; }
+        else { simTime = 0; }
+      }
     });
+    host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
     function clamp01(x) { return clamp(x, 0, 1); }
     function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
-    function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
     function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
+    function easeInCubic(x) { return x * x * x; }
+    function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
     function project(x, y, z) { return cam.project(x, y, z); }
 
     function drawPoly(pts, fill, stroke, lw = 1) {
       ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) { const px = Math.round(pts[i].x), py = Math.round(pts[i].y); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); }
+      for (let i = 0; i < pts.length; i++) {
+        const px = Math.round(pts[i].x), py = Math.round(pts[i].y);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
       ctx.closePath();
       if (fill) { ctx.fillStyle = fill; ctx.fill(); }
       if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
     }
-    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
+    function pxRect(x, y, w, h, color) {
+      ctx.fillStyle = color;
+      ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+    }
     function shadeHex(hex, factor) {
       const n = parseInt(hex.slice(1), 16);
-      return `rgb(${clamp(Math.round(((n>>16)&255)*factor),0,255)},${clamp(Math.round(((n>>8)&255)*factor),0,255)},${clamp(Math.round((n&255)*factor),0,255)})`;
+      return `rgb(${clamp(Math.round(((n >> 16) & 255) * factor), 0, 255)},${clamp(Math.round(((n >> 8) & 255) * factor), 0, 255)},${clamp(Math.round((n & 255) * factor), 0, 255)})`;
     }
 
     let drawQueue = [];
     function pushDraw(depth, fn) { drawQueue.push({ depth, fn }); }
-    function flushQueue() { drawQueue.sort((a, b) => b.depth - a.depth); for (const it of drawQueue) it.fn(); drawQueue = []; }
+    function flushQueue() {
+      drawQueue.sort((a, b) => b.depth - a.depth);
+      for (const it of drawQueue) it.fn();
+      drawQueue = [];
+    }
 
     function drawBoard(glows = []) {
       const grad = ctx.createLinearGradient(0, 0, 0, H);
       grad.addColorStop(0, '#1e2730'); grad.addColorStop(1, '#2f3d37');
       ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+
       const bx = 2.05, by = 2.25, bz0 = -0.22, bz1 = -0.02;
       const top = [project(-bx,-by,bz1), project(bx,-by,bz1), project(bx,by,bz1), project(-bx,by,bz1)];
       const bot = [project(-bx,-by,bz0), project(bx,-by,bz0), project(bx,by,bz0), project(-bx,by,bz0)];
@@ -92,219 +108,371 @@
       drawPoly(top, '#beb498', '#8d836b', 1.2);
 
       const tiles = [];
-      for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++) { const cx = c * 1.24, cy = r * 1.38; tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz }); }
+      for (let r = -1; r <= 1; r++) {
+        for (let c = -1; c <= 1; c++) {
+          const cx = c * 1.24, cy = r * 1.38;
+          tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz });
+        }
+      }
       tiles.sort((a, b) => b.vz - a.vz);
       for (const tl of tiles) {
         const hw = 0.57, hh = 0.64;
-        const q = [project(tl.cx-hw, tl.cy-hh, 0), project(tl.cx+hw, tl.cy-hh, 0), project(tl.cx+hw, tl.cy+hh, 0), project(tl.cx-hw, tl.cy+hh, 0)];
+        const q = [
+          project(tl.cx - hw, tl.cy - hh, 0),
+          project(tl.cx + hw, tl.cy - hh, 0),
+          project(tl.cx + hw, tl.cy + hh, 0),
+          project(tl.cx - hw, tl.cy + hh, 0)
+        ];
         drawPoly(q, (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652', '#263038', 1);
-        for (const g of glows) if (g.c === tl.c && g.r === tl.r && g.a > 0.01) drawPoly(q, g.fill, g.stroke, 1.5);
+        for (const g of glows) {
+          if (g.c === tl.c && g.r === tl.r && g.a > 0.01) drawPoly(q, g.fill, g.stroke, 1.6);
+        }
       }
     }
 
     function queueCard3D(opts) {
-      const { gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0, art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94', atk = '3', hp = '4', flash = 0, clipFrac = 1, crystalEdge = 0, burnFrac = 0 } = opts;
+      const {
+        gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
+        art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94',
+        atk = '4', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
+        flash = 0, flashCol = '255,244,210', clipBottom = 0, clipTop = 1, burnU = 0
+      } = opts;
+      if (clipTop - clipBottom <= 0.01) return;
       const hw = 0.45, hh = 0.55, ht = 0.068;
-      const minY = -hh + clamp01(burnFrac) * (hh * 2), maxY = -hh + clamp01(clipFrac) * (hh * 2);
-      if (maxY <= minY + 0.015) return;
-      const cx = Math.cos(pitchX), sx = Math.sin(pitchX), cy = Math.cos(rollY), sy = Math.sin(rollY), cz = Math.cos(yawZ), sz = Math.sin(yawZ);
-      const rot = (lx, ly, lz) => { const y1 = ly*cx-lz*sx, z1 = ly*sx+lz*cx, x2 = lx*cy+z1*sy, z2 = -lx*sy+z1*cy; return { x: x2*cz-y1*sz, y: x2*sz+y1*cz, z: z2 }; };
-      const wpt = (lx, ly, lz) => { const r = rot(lx, ly, lz); return { x: gx+r.x, y: gy+r.y, z: Math.max(0.01, gz+r.z) }; };
+      const cx = Math.cos(pitchX), sx = Math.sin(pitchX);
+      const cy = Math.cos(rollY), sy = Math.sin(rollY);
+      const cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      const rot = (lx, ly, lz) => {
+        const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
+        const x2 = lx * cy + z1 * sy, z2 = -lx * sy + z1 * cy;
+        return { x: x2 * cz - y1 * sz, y: x2 * sz + y1 * cz, z: z2 };
+      };
+      const wpt = (lx, ly, lz) => {
+        const r = rot(lx, ly, lz);
+        return { x: gx + r.x, y: gy + r.y, z: Math.max(0.01, gz + r.z) };
+      };
       const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
 
-      const shA = clamp01(0.42 - (gz - 0.14) * 0.12);
-      pushDraw(project(gx, gy, 0.01).vz + 10, () => drawPoly([project(gx-hw,gy-hh,0.01), project(gx+hw,gy-hh,0.01), project(gx+hw,gy+hh,0.01), project(gx-hw,gy+hh,0.01)], `rgba(8,12,18,${shA.toFixed(2)})`, null));
+      const y0 = -hh + 2 * hh * clipBottom;
+      const y1 = -hh + 2 * hh * clipTop;
+      const shA = clamp01(0.44 - (gz - 0.14) * 0.16);
+      const shS = Math.max(0.60, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      pushDraw(project(gx, gy, 0.01).vz + 10, () => {
+        drawPoly([
+          project(gx - hw * shS, gy - hh * shS, 0.01),
+          project(gx + hw * shS, gy - hh * shS, 0.01),
+          project(gx + hw * shS, gy + hh * shS, 0.01),
+          project(gx - hw * shS, gy + hh * shS, 0.01)
+        ], `rgba(8,12,18,${shA.toFixed(2)})`, null);
+      });
 
       const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
       const faceDefs = [
-        { name: 'sideB', n: [0,-1,0], verts: [[-hw,minY,-ht],[hw,minY,-ht],[hw,minY,ht],[-hw,minY,ht]], col: '#9c732e' },
-        { name: 'sideT', n: [0, 1,0], verts: [[hw,maxY,-ht],[-hw,maxY,-ht],[-hw,maxY,ht],[hw,maxY,ht]], col: '#9c732e' },
-        { name: 'sideR', n: [1, 0,0], verts: [[hw,minY,-ht],[hw,maxY,-ht],[hw,maxY,ht],[hw,minY,ht]], col: '#9c732e' },
-        { name: 'sideL', n: [-1,0,0], verts: [[-hw,maxY,-ht],[-hw,minY,-ht],[-hw,minY,ht],[-hw,maxY,ht]], col: '#9c732e' },
-        { name: 'back',  n: [0, 0,-1], verts: [[-hw,maxY,-ht],[hw,maxY,-ht],[hw,minY,-ht],[-hw,minY,-ht]], col: '#9e7833' },
-        { name: 'front', n: [0, 0, 1], verts: [[-hw,minY,ht],[hw,minY,ht],[hw,maxY,ht],[-hw,maxY,ht]], col: frameCol },
+        { name: 'sideB', n: [0, -1, 0], verts: [[-hw,y0,-ht],[hw,y0,-ht],[hw,y0,ht],[-hw,y0,ht]], col: '#9c732e' },
+        { name: 'sideT', n: [0,  1, 0], verts: [[hw,y1,-ht],[-hw,y1,-ht],[-hw,y1,ht],[hw,y1,ht]], col: '#9c732e' },
+        { name: 'sideR', n: [1,  0, 0], verts: [[hw,y0,-ht],[hw,y1,-ht],[hw,y1,ht],[hw,y0,ht]], col: '#9c732e' },
+        { name: 'sideL', n: [-1, 0, 0], verts: [[-hw,y1,-ht],[-hw,y0,-ht],[-hw,y0,ht],[-hw,y1,ht]], col: '#9c732e' },
+        { name: 'back',  n: [0,  0,-1], verts: [[-hw,y1,-ht],[hw,y1,-ht],[hw,y0,-ht],[-hw,y0,-ht]], col: '#9e7833' },
+        { name: 'front', n: [0,  0, 1], verts: [[-hw,y0,ht],[hw,y0,ht],[hw,y1,ht],[-hw,y1,ht]], col: frameCol },
       ];
       for (const fd of faceDefs) {
-        const wn = rot(fd.n[0], fd.n[1], fd.n[2]), ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
-        const mc = { x: (ws[0].x+ws[1].x+ws[2].x+ws[3].x)*0.25, y: (ws[0].y+ws[1].y+ws[2].y+ws[3].y)*0.25, z: (ws[0].z+ws[1].z+ws[2].z+ws[3].z)*0.25 };
-        if (wn.x*(cam.state.pos.x-mc.x) + wn.y*(cam.state.pos.y-mc.y) + wn.z*(cam.state.pos.z-mc.z) <= 0) continue;
-        const pts = ws.map(w => project(w.x, w.y, w.z)), depth = (pts[0].vz+pts[1].vz+pts[2].vz+pts[3].vz)*0.25;
-        const ndl = clamp(0.62 + 0.45 * (wn.x*lightDir.x + wn.y*lightDir.y + wn.z*lightDir.z), 0.48, 1.15);
+        const wn = rot(fd.n[0], fd.n[1], fd.n[2]);
+        const ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
+        const mc = {
+          x: (ws[0].x + ws[1].x + ws[2].x + ws[3].x) * 0.25,
+          y: (ws[0].y + ws[1].y + ws[2].y + ws[3].y) * 0.25,
+          z: (ws[0].z + ws[1].z + ws[2].z + ws[3].z) * 0.25
+        };
+        const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
+        const dot = wn.x * toCam.x + wn.y * toCam.y + wn.z * toCam.z;
+        if (dot <= 0) continue;
+        const facing = dot / (Math.hypot(toCam.x, toCam.y, toCam.z) || 1);
+        const pts = ws.map(w => project(w.x, w.y, w.z));
+        const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
+        const ndl = clamp(0.62 + 0.45 * (wn.x * lightDir.x + wn.y * lightDir.y + wn.z * lightDir.z), 0.48, 1.15);
+
         pushDraw(depth, () => {
           if (fd.name === 'front') {
-            drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.4);
-            const iMin = Math.max(minY + 0.05, -hh * 0.82), iMax = Math.min(maxY - 0.05, hh * 0.82);
-            if (iMax > iMin) drawPoly([ppt(-hw*0.8,iMin,ht+0.008), ppt(hw*0.8,iMin,ht+0.008), ppt(hw*0.8,iMax,ht+0.008), ppt(-hw*0.8,iMax,ht+0.008)], art, '#5c431d', 1);
-            if (atk !== '' && minY < -hh * 0.5 && maxY > -hh * 0.4) {
-              const bl = ppt(-hw*0.67,-hh*0.67,ht+0.02), br = ppt(hw*0.67,-hh*0.67,ht+0.02);
-              pxRect(bl.x-7, bl.y-7, 14, 14, '#cf7e22'); pxRect(br.x-7, br.y-7, 14, 14, '#bf373f');
-              ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-              ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y+0.5)); ctx.fillText(hp, Math.round(br.x), Math.round(br.y+0.5));
+            drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.5);
+            const ay0 = Math.max(-hh*0.82, y0), ay1 = Math.min(hh*0.82, y1);
+            if (ay1 > ay0 + 0.02) {
+              drawPoly([ppt(-hw*0.80,ay0,ht+0.008), ppt(hw*0.80,ay0,ht+0.008), ppt(hw*0.80,ay1,ht+0.008), ppt(-hw*0.80,ay1,ht+0.008)], art, '#5c431d', 1);
             }
-            if (crystalEdge > 0.01 && clipFrac < 1) { const l = ppt(-hw*1.05,maxY,ht+0.02), r = ppt(hw*1.05,maxY,ht+0.02); ctx.strokeStyle='#d4fdff'; ctx.lineWidth=2.6; ctx.beginPath(); ctx.moveTo(l.x,l.y); ctx.lineTo(r.x,r.y); ctx.stroke(); }
-            if (burnFrac > 0.01 && burnFrac < 0.99) { const l = ppt(-hw*1.05,minY,ht+0.02), r = ppt(hw*1.05,minY,ht+0.02); ctx.strokeStyle='#ffd670'; ctx.lineWidth=2.8; ctx.beginPath(); ctx.moveTo(l.x,l.y); ctx.lineTo(r.x,r.y); ctx.stroke(); }
-            if (flash > 0.01) drawPoly(pts, `rgba(255,246,214,${(flash*0.84).toFixed(2)})`, null);
+            if (atk !== '' && clipBottom < 0.25 && facing > 0.24) {
+              const bl = ppt(-hw*0.67, -hh*0.67, ht+0.02);
+              const br = ppt( hw*0.67, -hh*0.67, ht+0.02);
+              pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
+              pxRect(br.x - 7, br.y - 7, 14, 14, hpCol);
+              ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
+              ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
+            }
+            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.85).toFixed(2)})`, null);
+            if (burnU > 0.02 && burnU < 0.98) {
+              const bL = ppt(-hw*1.04, y0, ht+0.025), bR = ppt(hw*1.04, y0, ht+0.025);
+              ctx.strokeStyle = '#ff9832'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(bL.x, bL.y); ctx.lineTo(bR.x, bR.y); ctx.stroke();
+              ctx.strokeStyle = '#fffbe0'; ctx.lineWidth = 1.6; ctx.stroke();
+            }
           } else if (fd.name === 'back') {
             drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.3);
-            drawPoly([ppt(-hw*0.8,-hh*0.82,-ht-0.008), ppt(hw*0.8,-hh*0.82,-ht-0.008), ppt(hw*0.8,hh*0.82,-ht-0.008), ppt(-hw*0.8,hh*0.82,-ht-0.008)], '#26303a', '#6e5224', 1);
-            drawPoly([ppt(0,-hh*0.42,-ht-0.015), ppt(hw*0.36,0,-ht-0.015), ppt(0,hh*0.42,-ht-0.015), ppt(-hw*0.36,0,-ht-0.015)], '#c45b42', '#f7cf86', 1.2);
-          } else drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
+            const ay0 = Math.max(-hh*0.82, y0), ay1 = Math.min(hh*0.82, y1);
+            if (ay1 > ay0 + 0.02) {
+              drawPoly([ppt(-hw*0.80,ay0,-ht-0.008), ppt(hw*0.80,ay0,-ht-0.008), ppt(hw*0.80,ay1,-ht-0.008), ppt(-hw*0.80,ay1,-ht-0.008)], '#26303a', '#6e5224', 1);
+            }
+            if (clipBottom < 0.25 && clipTop > 0.75) {
+              drawPoly([
+                ppt(0, -hh*0.42, -ht-0.016),
+                ppt(hw*0.38, 0, -ht-0.016),
+                ppt(0, hh*0.42, -ht-0.016),
+                ppt(-hw*0.38, 0, -ht-0.016)
+              ], '#b88e3d', '#f4dc92', 1.1);
+            }
+          } else {
+            drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
+          }
         });
       }
     }
 
-    function queueTimeLockRing3D(gx, gy, gz, litCount, outerRot, innerRot, pulse, label) {
-      const rOut = 0.68, rIn = 0.46, thick = 0.11;
-      const shPts = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return project(gx + Math.cos(a) * rOut * 1.04, gy + Math.sin(a) * rOut * 1.04, 0.02); });
-      pushDraw(project(gx, gy, 0.02).vz + 8, () => drawPoly(shPts, `rgba(38,196,224,${(0.14 + pulse * 0.24).toFixed(2)})`, null));
-
+    function drawTimeLockRing(gx, gy, gz, outerRot, innerRot, litCount, pulse) {
+      const R_OUT = 0.56, R_IN = 0.41, THICK = 0.045;
       for (let s = 0; s < 3; s++) {
-        const isLit = s < litCount, a0 = outerRot + s * ((Math.PI * 2) / 3) + 0.14, a1 = outerRot + (s + 1) * ((Math.PI * 2) / 3) - 0.14, steps = 6;
-        const oTop = [], oBot = [], iTop = [], iBot = [];
-        for (let i = 0; i <= steps; i++) {
-          const a = a0 + (a1 - a0) * (i / steps), ca = Math.cos(a), sa = Math.sin(a);
-          oTop.push(project(gx + ca * rOut, gy + sa * rOut, gz + thick)); oBot.push(project(gx + ca * rOut, gy + sa * rOut, gz));
-          iTop.push(project(gx + ca * rIn, gy + sa * rIn, gz + thick)); iBot.push(project(gx + ca * rIn, gy + sa * rIn, gz));
+        const lit = s < litCount;
+        const a0 = outerRot + s * (Math.PI * 2 / 3) + 0.14;
+        const a1 = outerRot + (s + 1) * (Math.PI * 2 / 3) - 0.14;
+        const N = 6;
+        const topOut = [], topIn = [], botOut = [];
+        for (let i = 0; i <= N; i++) {
+          const a = a0 + (a1 - a0) * (i / N);
+          topOut.push(project(gx + Math.cos(a) * R_OUT, gy + Math.sin(a) * R_OUT, gz + THICK));
+          topIn.push(project(gx + Math.cos(a) * R_IN, gy + Math.sin(a) * R_IN, gz + THICK));
+          botOut.push(project(gx + Math.cos(a) * R_OUT, gy + Math.sin(a) * R_OUT, gz));
         }
-        for (let i = 0; i < steps; i++) {
-          const qOut = [oBot[i], oBot[i + 1], oTop[i + 1], oTop[i]];
-          pushDraw((qOut[0].vz+qOut[1].vz+qOut[2].vz+qOut[3].vz)*0.25, () => drawPoly(qOut, isLit ? '#2d8da6' : '#3d4752', isLit ? '#8af0ff' : '#252c33', 0.9));
-          const qIn = [iBot[i], iBot[i + 1], iTop[i + 1], iTop[i]];
-          pushDraw((qIn[0].vz+qIn[1].vz+qIn[2].vz+qIn[3].vz)*0.25, () => drawPoly(qIn, isLit ? '#216c82' : '#2f3740', isLit ? '#76d8ea' : '#20262c', 0.8));
-        }
-        const topPoly = [...oTop, ...iTop.slice().reverse()];
-        pushDraw(topPoly.reduce((acc, p) => acc + p.vz, 0) / topPoly.length - 0.05, () => drawPoly(topPoly, isLit ? (pulse > 0.1 ? `rgba(140,246,255,${(0.80+pulse*0.2).toFixed(2)})` : 'rgba(66,212,232,0.78)') : 'rgba(68,78,88,0.82)', isLit ? '#d8fbff' : '#7b8a99', 1.2));
+        const arcPoly = topOut.concat(topIn.slice().reverse());
+        const sidePoly = topOut.concat(botOut.slice().reverse());
+        pushDraw(project(gx, gy, gz).vz - 1, () => {
+          drawPoly(sidePoly, lit ? '#1e6e88' : '#3a424d', '#18222c', 0.8);
+          drawPoly(arcPoly, lit ? 'rgba(92,232,255,0.88)' : 'rgba(98,112,128,0.55)', lit ? '#e4fcff' : '#707e8c', 1.2);
+        });
       }
 
-      const coreR = 0.30, cZ0 = gz + 0.02, cZ1 = gz + thick + 0.06, cTop = [], cBot = [];
-      for (let i = 0; i < 6; i++) { const a = innerRot + (i / 6) * Math.PI * 2; cTop.push(project(gx+Math.cos(a)*coreR, gy+Math.sin(a)*coreR, cZ1)); cBot.push(project(gx+Math.cos(a)*coreR, gy+Math.sin(a)*coreR, cZ0)); }
-      for (let i = 0; i < 6; i++) { const j = (i + 1) % 6, w = [cBot[i], cBot[j], cTop[j], cTop[i]]; pushDraw((w[0].vz+w[1].vz+w[2].vz+w[3].vz)*0.25, () => drawPoly(w, '#7d5b24', '#4d3715', 0.9)); }
-      const ctr = project(gx, gy, cZ1 + 0.02);
-      pushDraw(ctr.vz - 0.08, () => {
-        drawPoly(cTop, pulse > 0.2 ? '#f7df94' : '#c79b44', '#fff2c4', 1.3);
-        ctx.fillStyle = '#14191f'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText(label, Math.round(ctr.x), Math.round(ctr.y + 0.5));
+      const hexPts = Array.from({ length: 6 }, (_, i) => {
+        const a = innerRot + (i / 6) * Math.PI * 2;
+        return project(gx + Math.cos(a) * 0.28, gy + Math.sin(a) * 0.28, gz + 0.02);
       });
+      const cp = project(gx, gy, gz + 0.03);
+      pushDraw(cp.vz - 1.2, () => {
+        drawPoly(hexPts, litCount >= 3 ? '#2d7a94' : '#363b42', '#e8c468', 1.3);
+        ctx.fillStyle = litCount >= 3 ? '#fff6c4' : '#d8e6f2';
+        ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(`${litCount}/3`, Math.round(cp.x), Math.round(cp.y));
+      });
+
+      if (pulse > 0.01) {
+        const pr = 0.56 + (1 - pulse) * 0.35;
+        const pPts = Array.from({ length: 16 }, (_, i) => {
+          const a = (i / 16) * Math.PI * 2;
+          return project(gx + Math.cos(a) * pr, gy + Math.sin(a) * pr, gz + 0.02);
+        });
+        pushDraw(project(gx, gy, gz).vz + 1, () => drawPoly(pPts, null, `rgba(128,242,255,${(pulse * 0.90).toFixed(2)})`, 1.8));
+      }
     }
 
-    const flameMotes = Array.from({ length: 20 }, (_, i) => ({ a: (i / 20) * Math.PI * 2 + (i % 3) * 0.2, r0: 0.08 + (i % 4) * 0.12, vz: 0.7 + (i % 5) * 0.24, sz: (i % 3 === 0) ? 4 : 3 }));
-
     function renderTick(t) {
-      const STEP_DUR = 1.05;
-      if (host.autoLoop && t > STEP_DUR) { tickStep = (tickStep % 3) + 1; simTime = 0; t = 0; }
-      const turnU = clamp01(t / 0.42), prevStep = tickStep === 1 ? 0 : tickStep - 1;
-      const outerRot = (prevStep + easeOutBack(turnU)) * ((Math.PI * 2) / 3);
-      const pulse = Math.sin(clamp01(t / 0.48) * Math.PI), bob = Math.sin(performance.now() / 480) * 0.035;
-      cam.state.shakeX = 0; cam.state.shakeY = 0;
-      drawBoard([{ c: 0, r: 0, a: 0.45 + pulse * 0.45, fill: `rgba(56,206,232,${(0.10+pulse*0.14).toFixed(2)})`, stroke: `rgba(148,244,255,${(0.45+pulse*0.45).toFixed(2)})` }]);
-      queueTimeLockRing3D(0, 0, 0.24 + bob, tickStep, outerRot, -t * 0.9, pulse, `${tickStep}/3`);
-      if (turnU > 0.45 && t < 0.78) {
-        const sp = clamp01((t - 0.19) / 0.52), r = 0.65 + easeOutCubic(sp) * 0.55;
-        const pts = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return project(Math.cos(a) * r, Math.sin(a) * r, 0.28); });
-        pushDraw(project(0, 0, 0.28).vz - 0.2, () => drawPoly(pts, null, `rgba(164,248,255,${(1 - sp).toFixed(2)})`, 1.8));
-      }
+      const TOTAL = 1.24;
+      const stepU = clamp01(t / 0.38);
+      const rotStep = easeOutBack(stepU) * (Math.PI * 2 / 3);
+      const baseRot = (manualTicks - 1) * (Math.PI * 2 / 3);
+      const pulse = t < 0.48 ? (1 - t / 0.48) : 0;
+
+      drawBoard([{ c: 0, r: 0, a: pulse * 0.65, fill: `rgba(84,224,255,${(pulse*0.18).toFixed(2)})`, stroke: `rgba(140,244,255,${(pulse*0.85).toFixed(2)})` }]);
+      drawTimeLockRing(0, 0, 0.20 + Math.sin(t * 3.5) * 0.02, baseRot + rotStep, -t * 1.1, manualTicks, pulse);
+
+      phaseTag.textContent = `刻度推进锁入 ${manualTicks}/3`;
       flushQueue();
-      phaseTag.textContent = `TIMELOCK ${tickStep}/3 · 机械顿转`;
+      return TOTAL;
     }
 
     function renderUnlock(t) {
-      const TOTAL = 2.65;
-      if (host.autoLoop && t > TOTAL) { simTime = 0; t = 0; }
-      let lit = 2, outerRot = 2 * ((Math.PI * 2) / 3), innerRot = -t * 1.1, pulse = 0, beamA = 0, cardClip = 0, cardFlash = 0, ringZ = 0.24;
-      if (t < 0.38) { const u = clamp01(t / 0.38); lit = 3; outerRot = (2 + easeOutBack(u)) * ((Math.PI * 2) / 3); pulse = Math.sin(u * Math.PI); phaseTag.textContent = '3/3 刻度闭合'; }
-      else if (t < 0.76) { const u = (t - 0.38) / 0.38; lit = 3; outerRot = (3 + u * 1.4) * ((Math.PI * 2) / 3); innerRot = outerRot; pulse = 0.75 + u * 0.25; beamA = easeOutCubic(u); ringZ = 0.24 + u * 0.20; phaseTag.textContent = '双环共振 · 能量投影'; }
-      else if (t < 1.50) { const u = clamp01((t - 0.76) / 0.68); lit = 3; outerRot = (4.4 + u * 0.6) * ((Math.PI * 2) / 3); beamA = 1 - u * 0.7; cardClip = easeOutCubic(u); cardFlash = u > 0.88 ? (1 - (u - 0.88) / 0.12) * 0.9 : 0; ringZ = 0.44 - u * 0.20; phaseTag.textContent = u < 0.95 ? '自下而上像素晶化产牌' : '新牌凝实 · 边闪'; }
-      else { lit = 0; outerRot = 0; cardClip = 1; beamA = 0; ringZ = 0.24; phaseTag.textContent = '产牌完成 · 环重置'; }
+      const TOTAL = 1.78;
+      const lx = -1.24, ly = 0, tx = 1.24, ty = 0;
+      const tBurst = 0.34, tSynth = 0.50, tDone = 1.12;
 
-      cam.state.shakeX = 0; cam.state.shakeY = 0;
+      let outerRot = t * 2.2, innerRot = -t * 2.8, lz = 0.22;
+      if (t < tBurst) {
+        const u = easeInCubic(t / tBurst);
+        outerRot = u * Math.PI * 2.5; innerRot = -u * Math.PI * 3.2; lz = 0.22 + u * 0.24;
+      } else if (t < tDone) {
+        outerRot = Math.PI * 2.5 + (t - tBurst) * 6.0; innerRot = -Math.PI * 3.2 - (t - tBurst) * 7.5; lz = 0.46;
+      } else {
+        const u = easeInOutQuad(clamp01((t - tDone) / 0.32));
+        lz = 0.46 * (1 - u) + 0.20 * u;
+      }
+
+      const colA = t >= tBurst && t < tDone ? Math.sin(clamp01((t - tBurst) / (tDone - tBurst)) * Math.PI) : 0;
+      const synthU = t >= tSynth ? clamp01((t - tSynth) / (tDone - tSynth)) : 0;
+
       drawBoard([
-        { c: -1, r: 0, a: 0.4 + pulse * 0.5, fill: `rgba(56,206,232,${(0.12+pulse*0.16).toFixed(2)})`, stroke: `rgba(148,244,255,${(0.5+pulse*0.45).toFixed(2)})` },
-        cardClip > 0.02 ? { c: 1, r: 0, a: 0.7, fill: 'rgba(244,202,92,0.14)', stroke: 'rgba(255,232,148,0.75)' } : { c: 9, r: 9, a: 0 }
+        { c: -1, r: 0, a: colA * 0.85, fill: `rgba(88,228,255,${(colA*0.24).toFixed(2)})`, stroke: `rgba(150,245,255,${(colA*0.92).toFixed(2)})` },
+        { c:  1, r: 0, a: synthU > 0 ? Math.sin(synthU * Math.PI) * 0.9 : 0, fill: `rgba(96,236,255,${(Math.sin(synthU*Math.PI)*0.22).toFixed(2)})`, stroke: `rgba(255,226,120,${(Math.sin(synthU*Math.PI)*0.9).toFixed(2)})` }
       ]);
-      queueTimeLockRing3D(-1.24, 0, ringZ, lit, outerRot, innerRot, pulse, lit === 3 ? 'MAX' : (lit === 0 ? '0/3' : '2/3'));
 
-      if (beamA > 0.02) {
-        const p0 = project(-1.24, 0, ringZ + 0.10), pTop = project(-1.24, 0, ringZ + 2.4), dstP = project(1.24, 0, 0.24), mid = project(0, 0, 1.55);
-        pushDraw(p0.vz - 0.3, () => {
-          ctx.strokeStyle = `rgba(64,214,238,${(beamA*0.32).toFixed(2)})`; ctx.lineWidth = 24 * beamA; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(pTop.x, pTop.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(218,254,255,${(beamA*0.72).toFixed(2)})`; ctx.lineWidth = 7 * beamA; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(pTop.x, pTop.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(142,246,255,${(beamA*0.80).toFixed(2)})`; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(p0.x, p0.y - 16); ctx.quadraticCurveTo(mid.x, mid.y, dstP.x, dstP.y); ctx.stroke();
+      drawTimeLockRing(lx, ly, lz, outerRot, innerRot, t >= tDone ? 0 : 3, t >= tBurst && t < tBurst + 0.35 ? (1 - (t - tBurst) / 0.35) : 0);
+
+      if (colA > 0.02) {
+        const pB = project(lx, ly, 0.06), pT = project(lx, ly, 3.6);
+        pushDraw(pB.vz - 0.8, () => {
+          ctx.lineCap = 'butt';
+          ctx.strokeStyle = `rgba(92,232,255,${(colA * 0.36).toFixed(2)})`; ctx.lineWidth = 28 * colA;
+          ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(240,254,255,${(colA * 0.90).toFixed(2)})`; ctx.lineWidth = 8 * colA;
+          ctx.stroke();
         });
       }
-      if (cardClip > 0.01) {
-        queueCard3D({ gx: 1.24, gy: 0, gz: 0.16, art: '#2c546e', frameCol: '#d4a64a', rimCol: '#fff0b3', atk: '4', hp: '4', clipFrac: cardClip, crystalEdge: cardClip < 0.99 ? 1 : 0, flash: cardFlash });
+
+      if (t >= tBurst && t < tDone) {
+        const p0 = project(lx, ly, lz + 0.05), p1 = project(tx, ty, 0.30);
+        pushDraw(p0.vz - 1.5, () => {
+          ctx.strokeStyle = `rgba(128,244,255,${(colA * 0.85).toFixed(2)})`; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.quadraticCurveTo((p0.x+p1.x)*0.5, Math.min(p0.y,p1.y)-38, p1.x, p1.y); ctx.stroke();
+        });
       }
+
+      if (synthU > 0) {
+        const flash = synthU > 0.92 ? (1 - (synthU - 0.92) / 0.08) * 0.7 : 0;
+        queueCard3D({ gx: tx, gy: ty, gz: 0.14, art: '#315466', atk: '4', hp: '4', flash, flashCol: '190,250,255', clipBottom: 0, clipTop: synthU });
+        if (synthU < 0.98) {
+          const fy = -0.55 + 1.10 * synthU;
+          const fL = project(tx - 0.48, ty + fy, 0.22), fR = project(tx + 0.48, ty + fy, 0.22);
+          pushDraw(fL.vz - 2, () => {
+            ctx.strokeStyle = '#6ee8ff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(fL.x, fL.y); ctx.lineTo(fR.x, fR.y); ctx.stroke();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
+          });
+        }
+      }
+
+      phaseTag.textContent = t < tBurst ? '3/3 闭合加速共振' : (t < tDone ? '光柱升起 → 晶化产牌!' : '时间锁归零冷却');
       flushQueue();
+      return TOTAL;
     }
 
+    // 3. Secret / Trap 3D Counter-Trigger (strictly in-place on both trap and intruder)
     function renderTrap(t) {
-      const TOTAL = 2.65;
-      if (host.autoLoop && t > TOTAL) { simTime = 0; t = 0; }
-      const trapX = -1.00, trapY = -0.70, invX0 = 1.00, invY0 = 1.15;
-      let ix = invX0, iy = invY0, iz = 0.14, ipitch = 0, iroll = 0, iflash = 0, ihp = '4';
-      let trapState = 'socket', tz = 0.12, tpitch = 0, tburn = 0, waveP = -1, shake = 0;
+      const TOTAL = 1.88;
+      const sx = -1.24, sy = 0, tx = 1.24, ty = 0;
+      const tTrigger = 0.24, tHover = 0.56, tFire = 0.94, tBurn = 1.34;
 
-      if (t < 0.40) { const u = easeInOutQuad(t / 0.40); ix = invX0 - 0.58 * u; iy = invY0 - 0.78 * u; iz = 0.14 + Math.sin(u * Math.PI) * 0.46; phaseTag.textContent = '敌方越界进攻'; }
-      else if (t < 0.76) { const u = easeOutBack(clamp01((t - 0.40) / 0.36)); ix = invX0 - 0.58; iy = invY0 - 0.78; iz = 0.30; trapState = 'flip'; tz = 0.14 + u * 0.95; tpitch = -Math.PI + u * (Math.PI * 0.65); phaseTag.textContent = '暗槽 3D 掀开 · 陷阱亮牌'; }
-      else if (t < 1.18) {
-        const u = clamp01((t - 0.76) / 0.42); trapState = 'hover'; tz = 1.09 + Math.sin(u * Math.PI) * 0.07; tpitch = -Math.PI * 0.35; waveP = u;
-        if (u < 0.28) shake = (1 - u / 0.28) * 4.0;
-        const kb = easeOutCubic(clamp01((u - 0.06) / 0.68));
-        ix = (invX0 - 0.58) + kb * 0.68; iy = (invY0 - 0.78) + kb * 0.88;
-        iz = 0.30 + Math.sin(kb * Math.PI) * clamp(0.55 * (24 / host.gravity), 0.30, 0.95) - kb * 0.16;
-        ipitch = Math.sin(kb * Math.PI) * 0.48; iroll = Math.sin(kb * Math.PI) * 0.34; iflash = u < 0.32 ? (1 - u / 0.32) : 0; ihp = '2';
-        phaseTag.textContent = '猩红反制冲击 · 击退打断';
-      } else if (t < 1.62) { const u = clamp01((t - 1.18) / 0.44); trapState = 'burn'; tz = 1.09 + u * 0.26; tpitch = -Math.PI * 0.35; tburn = u; ix = invX0 + 0.10; iy = invY0 + 0.10; iz = 0.14; ihp = '2'; phaseTag.textContent = '陷阱金焰燃尽'; }
-      else { trapState = 'gone'; ix = invX0 + 0.10; iy = invY0 + 0.10; iz = 0.14; ihp = '2'; phaseTag.textContent = '反制完成'; }
+      let iy = -1.38;
+      if (t < tTrigger) {
+        iy = -1.38 + easeOutCubic(t / tTrigger) * 1.38;
+      } else {
+        iy = 0;
+      }
 
-      cam.state.shakeX = shake * Math.sin(t * 145); cam.state.shakeY = shake * Math.cos(t * 170);
-      drawBoard(trapState !== 'gone' ? [{ c: -1, r: -1, a: 0.6, fill: trapState === 'socket' ? 'rgba(212,166,74,0.14)' : 'rgba(232,76,84,0.24)', stroke: trapState === 'socket' ? 'rgba(244,210,128,0.7)' : 'rgba(255,134,118,0.92)' }] : []);
+      const hitDt = t - tFire;
+      // Strictly in-place rear-hinged tilt on intruder when counter-wave hits (zero horizontal shift)
+      let iPitch = 0, iRoll = 0, iZ = 0.14, iFlash = 0;
+      if (hitDt >= 0 && hitDt < 0.44) {
+        if (hitDt < 0.11) {
+          const u = easeOutCubic(hitDt / 0.11);
+          iRoll = 0.34 * u;
+          iPitch = -0.14 * u;
+          iZ = 0.14 + 0.05 * u;
+        } else {
+          const u = (hitDt - 0.11) / 0.33;
+          const ease = 1 - easeInOutQuad(u);
+          iRoll = 0.34 * ease;
+          iPitch = -0.14 * ease;
+          iZ = 0.14 + 0.05 * (1 - u);
+        }
+        iFlash = hitDt < 0.16 ? (1 - hitDt / 0.16) * 0.85 : 0;
+      }
 
-      if (trapState === 'socket') {
-        const pulse = 0.5 + Math.sin(t * 7) * 0.35, hw = 0.46, hh = 0.46, z0 = 0.02, z1 = 0.12;
-        const verts = [[-0.55*hw,-hh],[0.55*hw,-hh],[hw,-0.55*hh],[hw,0.55*hh],[0.55*hw,hh],[-0.55*hw,hh],[-hw,0.55*hh],[-hw,-0.55*hh]];
-        const top = verts.map(([x, y]) => project(trapX + x, trapY + y, z1)), bot = verts.map(([x, y]) => project(trapX + x, trapY + y, z0));
-        for (let i = 0; i < 8; i++) { const j = (i + 1) % 8, q = [bot[i], bot[j], top[j], top[i]]; pushDraw((q[0].vz+q[1].vz+q[2].vz+q[3].vz)*0.25, () => drawPoly(q, '#6e5022', '#3d2c12', 0.9)); }
-        const ctr = project(trapX, trapY, z1 + 0.02);
-        pushDraw(ctr.vz - 0.05, () => { drawPoly(top, '#2c3742', '#d4a64a', 1.5); pxRect(ctr.x - 4, ctr.y - 4, 8, 8, `rgba(246,186,78,${pulse.toFixed(2)})`); });
+      const glowTrap = t >= tTrigger && t < tBurn ? Math.sin(clamp01((t - tTrigger) / (tBurn - tTrigger)) * Math.PI) : 0;
+      const glowInt = hitDt >= 0 && hitDt < 0.45 ? (1 - hitDt / 0.45) : 0;
+      const shake = hitDt >= 0 && hitDt < 0.18 ? (1 - hitDt / 0.18) * 4.5 : 0;
+      cam.state.shakeX = shake * Math.sin(t * 165);
+      cam.state.shakeY = shake * Math.cos(t * 185);
+
+      drawBoard([
+        { c: -1, r: 0, a: glowTrap * 0.85, fill: `rgba(255,196,82,${(glowTrap*0.22).toFixed(2)})`, stroke: `rgba(255,214,104,${(glowTrap*0.92).toFixed(2)})` },
+        { c:  1, r: 0, a: glowInt * 0.85,  fill: `rgba(255,82,82,${(glowInt*0.24).toFixed(2)})`,  stroke: `rgba(255,112,112,${(glowInt*0.92).toFixed(2)})` }
+      ]);
+
+      queueCard3D({ gx: tx, gy: iy, gz: iZ, pitchX: iPitch, rollY: iRoll, art: '#364d63', atk: '4', hp: hitDt >= 0.02 ? '2' : '5', flash: iFlash, flashCol: '255,96,96' });
+
+      if (t < tTrigger) {
+        const pulse = 0.45 + Math.sin(t * 9) * 0.18;
+        const oct = Array.from({ length: 8 }, (_, i) => {
+          const a = (i / 8) * Math.PI * 2 + 0.39;
+          return project(sx + Math.cos(a) * 0.44, sy + Math.sin(a) * 0.44, 0.03);
+        });
+        pushDraw(project(sx, sy, 0.03).vz + 1, () => drawPoly(oct, '#26242c', `rgba(226,178,78,${pulse.toFixed(2)})`, 1.6));
+      } else {
+        let tz = 0.14, tpitch = 0, troll = 0, burnU = 0;
+        if (t < tHover) {
+          const u = easeOutCubic((t - tTrigger) / (tHover - tTrigger));
+          tz = 0.14 + 0.56 * u;
+          tpitch = -1.16 * u;
+          troll = Math.PI * (1 - u);
+        } else if (t < tBurn) {
+          tz = 0.70 + Math.sin((t - tHover) * 7) * 0.02;
+          tpitch = -1.16;
+        } else {
+          burnU = clamp01((t - tBurn) / (TOTAL - tBurn));
+          tz = 0.70 + burnU * 0.16;
+          tpitch = -1.16;
+        }
+        queueCard3D({ gx: sx, gy: sy, gz: tz, pitchX: tpitch, rollY: troll, art: '#4b2a58', frameCol: '#d9a441', atk: '', hp: '', clipBottom: burnU, clipTop: 1, burnU });
       }
-      queueCard3D({ gx: ix, gy: iy, gz: iz, pitchX: ipitch, rollY: iroll, art: '#59333d', atk: '4', hp: ihp, flash: iflash });
-      if (waveP >= 0 && waveP < 1) {
-        const a = 1 - waveP, wx = trapX + (ix - trapX) * easeOutCubic(waveP), wy = trapY + (iy - trapY) * easeOutCubic(waveP), rW = 0.35 + easeOutCubic(waveP) * 0.72;
-        const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i / 12) * Math.PI * 2; return project(wx + Math.cos(ang) * rW, wy + Math.sin(ang) * rW, 0.35); });
-        pushDraw(project(wx, wy, 0.35).vz - 0.5, () => drawPoly(pts, `rgba(236,74,74,${(a*0.28).toFixed(2)})`, `rgba(255,214,128,${a.toFixed(2)})`, 2.0));
+
+      if (hitDt >= 0 && hitDt < 0.42) {
+        const u = hitDt / 0.42, a = 1 - u;
+        const r = 0.24 + easeOutCubic(u) * 0.88;
+        const wPts = Array.from({ length: 14 }, (_, i) => {
+          const ang = (i / 14) * Math.PI * 2;
+          return project(tx + Math.cos(ang) * r, ty + Math.sin(ang) * r, 0.05);
+        });
+        pushDraw(project(tx, ty, 0.05).vz + 2, () => drawPoly(wPts, null, `rgba(255,96,96,${(a * 0.94).toFixed(2)})`, 2.2));
       }
-      if (trapState === 'flip' || trapState === 'hover' || trapState === 'burn') {
-        queueCard3D({ gx: trapX, gy: trapY, gz: tz, pitchX: tpitch, art: '#6b232b', frameCol: '#e0a944', rimCol: '#fff0b8', atk: '', hp: '', burnFrac: tburn, flash: trapState === 'hover' && waveP < 0.25 ? (1 - waveP / 0.25) * 0.85 : 0 });
-        if (trapState === 'burn') for (const m of flameMotes) { const p = project(trapX + Math.cos(m.a) * m.r0, trapY + Math.sin(m.a) * m.r0, tz - 0.2 + tburn * 1.15 * m.vz); pushDraw(p.vz - 0.5, () => pxRect(p.x, p.y, m.sz, m.sz, `rgba(255,${Math.round(215 - tburn * 110)},76,${(1 - tburn).toFixed(2)})`)); }
-      }
+
+      if (hitDt >= 0.02) queuePopup(tx, ty, 0.56, '-3 反制!', '#ff7676', clamp01((hitDt - 0.02) / 0.75));
+      phaseTag.textContent = t < tTrigger ? '敌方单位越界进场' : (t < tFire ? '秘密暗槽真双面翻起亮牌!' : (t < tBurn ? '猩红反制波打断!' : '金焰燃尽退场'));
       flushQueue();
+      return TOTAL;
     }
 
     function updateUI() {
       document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
       const notes = {
-        tick: '时间锁推进（TimeLockRing3D）：外圈 3 段立体机械弧清脆顿转 120° 锁入卡槽',
-        unlock: '满格解锁产牌：第 3 段闭合后双环共振升起光柱，目标格自下而上像素晶化合成新卡',
-        trap: '秘密 / 陷阱反制（Trap3D）：八角铜金暗槽 3D 翻起亮牌悬停 → 猩红反制波击退 → 金焰燃尽'
+        tick:   '时间锁推进（1/3→3/3）：3D 双层机械刻度环清脆顿转 120° 锁入卡槽（单击画布可逐格推进）',
+        unlock: '时间锁满格解锁：第 3 段闭合共振升起光柱，目标格自下而上像素晶化产牌（复用晶化规范）',
+        trap:   '秘密 / 陷阱反制：八角暗槽真双面 3D 翻起亮牌悬停 → 猩红反制波击退打断（受击者原地后仰不位移）'
       };
       hudTag.textContent = notes[mode] || notes.tick;
     }
 
     function render(now) {
-      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
+      const dt = Math.min(0.05, (now - lastNow) / 1000);
+      lastNow = now;
       simTime += dt * host.timeScale;
-      cam.update(); ctx.clearRect(0, 0, W, H);
-      if (mode === 'tick') renderTick(simTime);
-      else if (mode === 'unlock') renderUnlock(simTime);
-      else renderTrap(simTime);
-      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      cam.update();
+      ctx.clearRect(0, 0, W, H);
+      let total = 1.4;
+      if (mode === 'unlock') total = renderUnlock(simTime);
+      else if (mode === 'trap') total = renderTrap(simTime);
+      else total = renderTick(simTime);
+      if (host.autoLoop && simTime > total) {
+        simTime = 0;
+        if (mode === 'tick') manualTicks = (manualTicks % 3) + 1;
+      }
+      camTag.textContent = cam.hudText ? cam.hudText(host.timeScale, host.gravity) : `t=${simTime.toFixed(2)}s · g=${host.gravity}`;
       requestAnimationFrame(render);
     }
 
-    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; if (mode === 'tick') tickStep = 1; simTime = 0; updateUI(); }));
-    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; if (mode === 'tick') tickStep = (tickStep % 3) + 1; simTime = 0; updateUI(); });
+    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateUI(); }));
+    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateUI(); });
     document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateUI(); });
     updateUI();
     requestAnimationFrame(render);

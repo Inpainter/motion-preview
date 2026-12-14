@@ -10,9 +10,9 @@
   <div class="pw-wrap">
     <div class="pw-bar">
       <div class="pw-grp">
-        <button data-mode="salvo" class="mode-btn">🚀 全弹发射齐射</button>
-        <button data-mode="orbital" class="mode-btn">🛰️ 天基轨道激光</button>
-        <button data-mode="fireball" class="mode-btn">☄️ 巨大火球高抛</button>
+        <button data-mode="salvo" class="mode-btn">全弹发射（多弹头齐射）</button>
+        <button data-mode="orbital" class="mode-btn">天基武器激光打击</button>
+        <button data-mode="fireball" class="mode-btn">巨大火球高抛</button>
       </div>
       <div class="pw-grp">
         <button id="btn-play">▶ 重播</button>
@@ -23,7 +23,7 @@
     <div class="pw-stage">
       <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
       <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
-      <div id="phase-tag" class="pw-hud pw-hud-tr">SALVO</div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">READY</div>
       <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
     </div>
   </div>
@@ -45,7 +45,7 @@
 
     let mode = host.params.mode || 'salvo';
     const cam = PasswatchStage.createOrbitCamera(canvas, {
-      yaw: -0.36, pitch: 0.65, dist: 6.8, targetZ: 0.25, fovScale: 1.38, centerY: 0.56,
+      yaw: -0.34, pitch: 0.66, dist: 6.7, targetZ: 0.25, fovScale: 1.38, centerY: 0.56,
       onClick: () => { simTime = 0; }
     });
     host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
@@ -56,6 +56,15 @@
     function easeInCubic(x) { return x * x * x; }
     function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
     function project(x, y, z) { return cam.project(x, y, z); }
+
+    function bezier3(p0, p1, p2, p3, u) {
+      const m = 1 - u;
+      return {
+        x: m*m*m*p0.x + 3*m*m*u*p1.x + 3*m*u*u*p2.x + u*u*u*p3.x,
+        y: m*m*m*p0.y + 3*m*m*u*p1.y + 3*m*u*u*p2.y + u*u*u*p3.y,
+        z: m*m*m*p0.z + 3*m*m*u*p1.z + 3*m*u*u*p2.z + u*u*u*p3.z
+      };
+    }
 
     function drawPoly(pts, fill, stroke, lw = 1) {
       ctx.beginPath();
@@ -73,10 +82,7 @@
     }
     function shadeHex(hex, factor) {
       const n = parseInt(hex.slice(1), 16);
-      const r = clamp(Math.round(((n >> 16) & 255) * factor), 0, 255);
-      const g = clamp(Math.round(((n >> 8) & 255) * factor), 0, 255);
-      const b = clamp(Math.round((n & 255) * factor), 0, 255);
-      return `rgb(${r},${g},${b})`;
+      return `rgb(${clamp(Math.round(((n >> 16) & 255) * factor), 0, 255)},${clamp(Math.round(((n >> 8) & 255) * factor), 0, 255)},${clamp(Math.round((n & 255) * factor), 0, 255)})`;
     }
 
     let drawQueue = [];
@@ -87,12 +93,10 @@
       drawQueue = [];
     }
 
-    function drawBoard(glows = []) {
+    function drawBoard(targetGlow = 0, glowCol = '255,190,84') {
       const grad = ctx.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, '#1e2730');
-      grad.addColorStop(1, '#2f3d37');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
+      grad.addColorStop(0, '#1e2730'); grad.addColorStop(1, '#2f3d37');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
 
       const bx = 2.05, by = 2.25, bz0 = -0.22, bz1 = -0.02;
       const top = [project(-bx,-by,bz1), project(bx,-by,bz1), project(bx,by,bz1), project(-bx,by,bz1)];
@@ -123,17 +127,13 @@
           project(tl.cx + hw, tl.cy + hh, 0),
           project(tl.cx - hw, tl.cy + hh, 0)
         ];
-        const baseCol = (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652';
-        drawPoly(q, baseCol, '#263038', 1);
-        for (const g of glows) {
-          if (g.c === tl.c && g.r === tl.r && g.a > 0.01) {
-            drawPoly(q, g.fill, g.stroke, 1.5);
-          }
+        drawPoly(q, (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652', '#263038', 1);
+        if (tl.c === 1 && tl.r === 1 && targetGlow > 0.01) {
+          drawPoly(q, `rgba(${glowCol},${(targetGlow * 0.28).toFixed(2)})`, `rgba(${glowCol},${targetGlow.toFixed(2)})`, 1.7);
         }
       }
     }
 
-    // True double-sided 3D card renderer with back-face culling (shows back face & 45-deg metallic bevel during 360 flip)
     function queueCard3D(opts) {
       const {
         gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
@@ -156,8 +156,8 @@
       };
       const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
 
-      const shA = clamp01(0.44 - (gz - 0.14) * 0.14);
-      const shS = Math.max(0.55, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      const shA = clamp01(0.44 - (gz - 0.14) * 0.16);
+      const shS = Math.max(0.60, 1.0 - Math.max(0, gz - 0.14) * 0.12);
       pushDraw(project(gx, gy, 0.01).vz + 10, () => {
         drawPoly([
           project(gx - hw * shS, gy - hh * shS, 0.01),
@@ -176,7 +176,6 @@
         { name: 'back',  n: [0,  0,-1], verts: [[-hw,hh,-ht],[hw,hh,-ht],[hw,-hh,-ht],[-hw,-hh,-ht]], col: '#9e7833' },
         { name: 'front', n: [0,  0, 1], verts: [[-hw,-hh,ht],[hw,-hh,ht],[hw,hh,ht],[-hw,hh,ht]], col: frameCol },
       ];
-
       for (const fd of faceDefs) {
         const wn = rot(fd.n[0], fd.n[1], fd.n[2]);
         const ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
@@ -197,36 +196,35 @@
           if (fd.name === 'front') {
             drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.5);
             drawPoly([
-              ppt(-hw * 0.80, -hh * 0.82, ht + 0.008),
-              ppt( hw * 0.80, -hh * 0.82, ht + 0.008),
-              ppt( hw * 0.80,  hh * 0.82, ht + 0.008),
-              ppt(-hw * 0.80,  hh * 0.82, ht + 0.008)
+              ppt(-hw*0.80, -hh*0.82, ht+0.008),
+              ppt( hw*0.80, -hh*0.82, ht+0.008),
+              ppt( hw*0.80,  hh*0.82, ht+0.008),
+              ppt(-hw*0.80,  hh*0.82, ht+0.008)
             ], art, '#5c431d', 1);
             if (atk !== '' && facing > 0.24) {
-              const bl = ppt(-hw * 0.67, -hh * 0.67, ht + 0.02);
-              const br = ppt( hw * 0.67, -hh * 0.67, ht + 0.02);
+              const bl = ppt(-hw*0.67, -hh*0.67, ht+0.02);
+              const br = ppt( hw*0.67, -hh*0.67, ht+0.02);
               pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
               pxRect(br.x - 7, br.y - 7, 14, 14, hpCol);
               ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
               ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
               ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
             }
-            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.82).toFixed(2)})`, null);
+            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.85).toFixed(2)})`, null);
           } else if (fd.name === 'back') {
             drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.3);
             drawPoly([
-              ppt(-hw * 0.80, -hh * 0.82, -ht - 0.008),
-              ppt( hw * 0.80, -hh * 0.82, -ht - 0.008),
-              ppt( hw * 0.80,  hh * 0.82, -ht - 0.008),
-              ppt(-hw * 0.80,  hh * 0.82, -ht - 0.008)
+              ppt(-hw*0.80, -hh*0.82, -ht-0.008),
+              ppt( hw*0.80, -hh*0.82, -ht-0.008),
+              ppt( hw*0.80,  hh*0.82, -ht-0.008),
+              ppt(-hw*0.80,  hh*0.82, -ht-0.008)
             ], '#26303a', '#6e5224', 1);
             drawPoly([
-              ppt(0, -hh * 0.42, -ht - 0.016),
-              ppt(hw * 0.38, 0, -ht - 0.016),
-              ppt(0, hh * 0.42, -ht - 0.016),
-              ppt(-hw * 0.38, 0, -ht - 0.016)
+              ppt(0, -hh*0.42, -ht-0.016),
+              ppt(hw*0.38, 0, -ht-0.016),
+              ppt(0, hh*0.42, -ht-0.016),
+              ppt(-hw*0.38, 0, -ht-0.016)
             ], '#b88e3d', '#f4dc92', 1.1);
-            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.82).toFixed(2)})`, null);
           } else {
             drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
           }
@@ -236,7 +234,7 @@
 
     function queuePopup(gx, gy, gz, text, color, p) {
       if (p <= 0 || p >= 1) return;
-      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.65);
+      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.62);
       const a = p < 0.72 ? 1 : (1 - (p - 0.72) / 0.28);
       pushDraw(pos.vz - 5, () => {
         ctx.save(); ctx.globalAlpha = clamp01(a);
@@ -247,446 +245,360 @@
       });
     }
 
-    function cubic3D(p0, p1, p2, p3, u) {
-      const m = 1 - u;
-      const b0 = m * m * m, b1 = 3 * m * m * u, b2 = 3 * m * u * u, b3 = u * u * u;
+    // 1. Multi-Warhead Salvo (8 staggered micro-missiles curving in 3D arcs)
+    const missiles = Array.from({ length: 8 }, (_, i) => {
+      const side = (i % 2 === 0) ? -1 : 1;
+      const tier = Math.floor(i / 2);
       return {
-        x: b0 * p0.x + b1 * p1.x + b2 * p2.x + b3 * p3.x,
-        y: b0 * p0.y + b1 * p1.y + b2 * p2.y + b3 * p3.y,
-        z: b0 * p0.z + b1 * p1.z + b2 * p2.z + b3 * p3.z
+        delay: 0.22 + i * 0.030,
+        dur: 0.34,
+        side,
+        spreadX: side * (0.95 + tier * 0.28),
+        apexZ: 1.55 + tier * 0.34,
+        hitOffX: side * (0.06 + (tier % 2) * 0.14),
+        hitOffY: ((tier - 1.5) * 0.14)
       };
-    }
-
-    // 1. Full Salvo (8 micro-missiles)
-    const salvoSpec = [
-      { delay: 0.00, dur: 0.42, c1: [-1.15, -0.35, 1.55], c2: [-0.95, 1.15, 2.25], off: [-0.22, -0.18] },
-      { delay: 0.03, dur: 0.43, c1: [ 1.15, -0.30, 1.65], c2: [ 0.92, 1.10, 2.35], off: [ 0.22, -0.14] },
-      { delay: 0.06, dur: 0.41, c1: [-0.95,  0.10, 2.15], c2: [-0.55, 1.45, 1.95], off: [-0.14,  0.18] },
-      { delay: 0.09, dur: 0.44, c1: [ 0.98,  0.05, 2.20], c2: [ 0.58, 1.48, 2.00], off: [ 0.16,  0.16] },
-      { delay: 0.12, dur: 0.40, c1: [-1.32, -0.55, 1.15], c2: [-0.82, 0.92, 1.45], off: [-0.24,  0.04] },
-      { delay: 0.15, dur: 0.42, c1: [ 1.32, -0.50, 1.20], c2: [ 0.82, 0.96, 1.50], off: [ 0.24,  0.06] },
-      { delay: 0.18, dur: 0.41, c1: [-0.62, -0.15, 2.45], c2: [-0.28, 1.35, 2.15], off: [-0.08, -0.22] },
-      { delay: 0.21, dur: 0.43, c1: [ 0.65, -0.10, 2.50], c2: [ 0.30, 1.38, 2.20], off: [ 0.10, -0.20] },
-    ];
+    });
 
     function renderSalvo(t) {
-      const TOTAL = 2.05;
-      const sx = 0, sy = -1.38, tx = 0, ty = 1.38;
-      let az = 0.14, apitch = 0, aFlash = 0;
+      const TOTAL = 1.62;
+      const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
+      const dx = tx - sx, dy = ty - sy;
+      const aimYaw = Math.atan2(dy, dx) - Math.PI * 0.5;
+
+      let az = 0.14, ayaw = 0, apitch = 0;
       if (t < 0.20) {
         const u = easeOutCubic(t / 0.20);
-        az = 0.14 + 0.54 * u; apitch = -0.18 * u;
-      } else if (t < 0.72) {
-        const recoil = Math.sin(clamp01((t - 0.20) / 0.36) * Math.PI * 4) * 0.05;
-        az = 0.68 - recoil; apitch = -0.18 - recoil * 0.8; aFlash = 0.25;
-      } else {
-        const u = easeInOutQuad(clamp01((t - 0.72) / 0.26));
-        az = 0.68 * (1 - u) + 0.14 * u; apitch = -0.18 * (1 - u);
+        az = 0.14 + 0.58 * u; ayaw = aimYaw * u; apitch = -0.22 * u;
+      } else if (t < 0.54) {
+        az = 0.72 + Math.sin(t * 75) * 0.02; ayaw = aimYaw; apitch = -0.22;
+      } else if (t < 0.84) {
+        const u = easeInOutQuad((t - 0.54) / 0.30);
+        az = 0.72 * (1 - u) + 0.14 * u; ayaw = aimYaw * (1 - u); apitch = -0.22 * (1 - u);
       }
 
-      let hitCount = 0, lastHitAge = 99, shake = 0;
-      for (const m of salvoSpec) {
-        const hitT = 0.20 + m.delay + m.dur;
-        if (t >= hitT) {
-          hitCount++;
-          const age = t - hitT;
-          if (age < lastHitAge) lastHitAge = age;
-          if (age < 0.12) shake = Math.max(shake, (1 - age / 0.12) * 3.4);
-        }
+      let activeHits = 0, latestHitDt = 99, totalHits = 0;
+      for (const m of missiles) {
+        const ht = t - (m.delay + m.dur);
+        if (ht >= 0) totalHits++;
+        if (ht >= 0 && ht < 0.16) { activeHits++; latestHitDt = Math.min(latestHitDt, ht); }
       }
-      cam.state.shakeX = shake * Math.sin(t * 150);
-      cam.state.shakeY = shake * Math.cos(t * 170);
+      // Strictly in-place rear-hinged tilt on target card (zero horizontal shift)
+      const tiltEnv = activeHits > 0 ? clamp01(activeHits * 0.32) : 0;
+      const shake = activeHits > 0 ? 3.2 : 0;
+      cam.state.shakeX = shake * Math.sin(t * 175);
+      cam.state.shakeY = shake * Math.cos(t * 195);
 
-      const dPulse = lastHitAge < 0.16 ? Math.sin((lastHitAge / 0.16) * Math.PI) : 0;
-      const glows = hitCount > 0 && lastHitAge < 0.45 ? [{
-        c: 0, r: 1, a: clamp01(1 - lastHitAge / 0.45),
-        fill: `rgba(255,148,68,${(0.24 * clamp01(1 - lastHitAge / 0.45)).toFixed(2)})`,
-        stroke: `rgba(255,220,126,${clamp01(1 - lastHitAge / 0.45).toFixed(2)})`
-      }] : [];
-      drawBoard(glows);
-
+      drawBoard(tiltEnv * 0.9, '255,168,56');
       queueCard3D({
-        gx: tx, gy: ty + dPulse * 0.14, gz: 0.14 + dPulse * 0.10,
-        pitchX: -dPulse * 0.32, art: '#3b4f66', atk: '4', hp: String(Math.max(0, 8 - hitCount)),
-        flash: dPulse * 0.85, flashCol: '255,214,132'
+        gx: tx, gy: ty, gz: 0.14 + tiltEnv * 0.04,
+        pitchX: -tiltEnv * 0.24, rollY: tiltEnv * 0.18,
+        art: '#364d63', atk: '4', hp: String(Math.max(1, 8 - totalHits)),
+        flash: activeHits > 0 ? 0.65 : 0, flashCol: '255,214,116'
       });
-      queueCard3D({
-        gx: sx, gy: sy, gz: az, pitchX: apitch,
-        art: '#5e3d28', atk: '1', hp: '4', flash: aFlash, flashCol: '255,226,154'
-      });
+      queueCard3D({ gx: sx, gy: sy, gz: az, pitchX: apitch, yawZ: ayaw, art: '#5e3828', atk: '8', hp: '6' });
 
-      const p0 = { x: sx, y: sy + 0.45, z: 0.72 };
-      for (const m of salvoSpec) {
-        const mt = t - (0.20 + m.delay);
+      const p0 = { x: sx, y: sy, z: 0.76 };
+      for (const m of missiles) {
+        const mt = t - m.delay;
         if (mt < 0) continue;
-        const p3 = { x: tx + m.off[0], y: ty + m.off[1], z: 0.24 };
-        const p1 = { x: m.c1[0], y: m.c1[1], z: m.c1[2] };
-        const p2 = { x: m.c2[0], y: m.c2[1], z: m.c2[2] };
         if (mt <= m.dur) {
           const u = easeInCubic(mt / m.dur);
-          const pos = cubic3D(p0, p1, p2, p3, u);
+          const p1 = { x: sx + m.spreadX * 0.85, y: sy - 0.25, z: m.apexZ * 0.72 };
+          const p2 = { x: (sx + tx) * 0.5 + m.spreadX, y: (sy + ty) * 0.5, z: m.apexZ };
+          const p3 = { x: tx + m.hitOffX, y: ty + m.hitOffY, z: 0.24 };
+          const pos = bezier3(p0, p1, p2, p3, u);
           const pp = project(pos.x, pos.y, pos.z);
-          for (let k = 1; k <= 7; k++) {
-            const tu = Math.max(0, u - k * 0.032);
-            const tp = cubic3D(p0, p1, p2, p3, tu);
+
+          for (let k = 1; k <= 6; k++) {
+            const tu = Math.max(0, u - k * 0.045);
+            const tp = bezier3(p0, p1, p2, p3, tu);
             const tpp = project(tp.x, tp.y, tp.z);
-            const a = (1 - k / 8) * 0.85;
-            const col = k <= 2 ? `rgba(255,232,140,${a.toFixed(2)})` : (k <= 4 ? `rgba(255,142,64,${(a*0.85).toFixed(2)})` : `rgba(182,190,198,${(a*0.55).toFixed(2)})`);
-            pushDraw(tpp.vz - 0.4, () => pxRect(tpp.x - 2, tpp.y - 2, 4, 4, col));
+            const sz = Math.max(2, 5 - k * 0.5);
+            pushDraw(tpp.vz - 0.8, () => pxRect(tpp.x - sz * 0.5, tpp.y - sz * 0.5, sz, sz, k <= 2 ? 'rgba(255,188,76,0.85)' : 'rgba(210,220,232,0.45)'));
           }
-          pushDraw(pp.vz - 0.8, () => {
-            pxRect(pp.x - 3.5, pp.y - 3.5, 7, 7, '#ff9838');
-            pxRect(pp.x - 2, pp.y - 2, 4, 4, '#fff9d6');
+          pushDraw(pp.vz - 1.2, () => {
+            pxRect(pp.x - 3, pp.y - 3, 6, 6, '#ff8e3c');
+            pxRect(pp.x - 1.5, pp.y - 1.5, 3, 3, '#fff9d6');
           });
-        } else {
-          const bt = mt - m.dur;
-          if (bt < 0.28) {
-            const bu = bt / 0.28, a = 1 - bu;
-            const bp = project(p3.x, p3.y, p3.z + bu * 0.22);
-            pushDraw(bp.vz - 1.2, () => {
-              const r = 6 + easeOutCubic(bu) * 14;
-              pxRect(bp.x - r * 0.6, bp.y - r * 0.6, r * 1.2, r * 1.2, `rgba(255,142,56,${(a*0.75).toFixed(2)})`);
-              pxRect(bp.x - r * 0.3, bp.y - r * 0.3, r * 0.6, r * 0.6, `rgba(255,250,214,${a.toFixed(2)})`);
-            });
-          }
+        } else if (mt - m.dur < 0.24) {
+          const eu = (mt - m.dur) / 0.24, ea = 1 - eu;
+          const ep = project(tx + m.hitOffX, ty + m.hitOffY, 0.26 + eu * 0.18);
+          const sz = (1 - eu) * 14 + 4;
+          pushDraw(ep.vz - 1.5, () => {
+            pxRect(ep.x - sz * 0.5, ep.y - sz * 0.5, sz, sz, `rgba(255,148,48,${(ea * 0.85).toFixed(2)})`);
+            pxRect(ep.x - sz * 0.25, ep.y - sz * 0.25, sz * 0.5, sz * 0.5, `rgba(255,248,214,${ea.toFixed(2)})`);
+          });
         }
       }
 
-      if (hitCount > 0 && lastHitAge < 0.55) {
-        queuePopup(tx, ty, 0.52, `-${hitCount}`, '#ff944d', clamp01((t - 0.62) / 0.72));
-      }
-      phaseTag.textContent = t < 0.20 ? '抬升开舱' : (t < 0.64 ? '8 枚微导弹 3D 弧线齐射' : (hitCount < 8 ? `连环爆破 (${hitCount}/8)` : '全弹命中 (-8)'));
+      if (totalHits > 0) queuePopup(tx, ty, 0.62, `-${totalHits}`, '#ff9c42', clamp01((t - 0.56) / 0.88));
+      phaseTag.textContent = t < 0.22 ? '抬升开启弹舱' : (t < 0.80 ? '8 枚弹头 3D 弧线齐射连爆!' : '归位落定');
       flushQueue();
       return TOTAL;
     }
 
     // 2. Orbital Laser Strike
-    const orbitalSparks = Array.from({ length: 18 }, (_, i) => ({
-      a: (i / 18) * Math.PI * 2 + (i % 3) * 0.14,
-      spd: 0.8 + (i % 5) * 0.28,
-      vz: 0.6 + (i % 4) * 0.35,
-      sz: (i % 3 === 0) ? 4 : 3
-    }));
-
     function renderOrbital(t) {
-      const TOTAL = 2.25;
+      const TOTAL = 1.66;
       const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
+      const tLock = 0.34, tFire = 0.48, tEnd = 0.96;
+      const firing = t >= tFire && t <= tEnd;
+      const fireU = firing ? (t - tFire) / (tEnd - tFire) : 0;
+
       let az = 0.14, aFlash = 0;
-      if (t < 0.28) { az = 0.14 + easeOutCubic(t / 0.28) * 0.32; aFlash = (t / 0.28) * 0.45; }
-      else if (t < 0.64) { az = 0.46; aFlash = 0.45 * (1 - (t - 0.28) / 0.36); }
-      else { az = 0.46 * (1 - easeInOutQuad(clamp01((t - 0.64) / 0.26))) + 0.14 * easeInOutQuad(clamp01((t - 0.64) / 0.26)); }
+      if (t < 0.28) { az = 0.14 + easeOutCubic(t / 0.28) * 0.32; aFlash = (t / 0.28) * 0.5; }
+      else if (t < 0.96) { az = 0.46; aFlash = firing ? 0.35 : 0.2; }
+      else { az = 0.46 * (1 - easeInOutQuad(clamp01((t - 0.96) / 0.26))) + 0.14; }
 
-      const fireStart = 0.46, fireEnd = 0.94;
-      const firing = t >= fireStart && t <= fireEnd;
-      const fireU = firing ? (t - fireStart) / (fireEnd - fireStart) : (t > fireEnd ? 1 : 0);
-      const afterT = t > fireEnd ? (t - fireEnd) : -1;
+      const shake = firing ? 5.6 * (1 - fireU * 0.45) : 0;
+      cam.state.shakeX = shake * Math.sin(t * 185);
+      cam.state.shakeY = shake * Math.cos(t * 205);
 
-      const shake = firing ? 5.6 * (1 - fireU * 0.35) : (afterT >= 0 && afterT < 0.22 ? (1 - afterT / 0.22) * 3.8 : 0);
-      cam.state.shakeX = shake * Math.sin(t * 165);
-      cam.state.shakeY = shake * Math.cos(t * 185);
+      const glowA = firing ? 0.95 : (t > tEnd ? clamp01(1 - (t - tEnd) / 0.55) : clamp01(t / tLock) * 0.5);
+      drawBoard(glowA, '110,236,255');
 
-      const lockU = clamp01(t / 0.36);
-      const glows = [];
-      if (t >= 0.08 && t < 1.55) {
-        const ga = firing ? 0.95 : (afterT >= 0 ? Math.max(0, 1 - afterT / 0.60) : lockU * 0.72);
-        glows.push({
-          c: 1, r: 1, a: ga,
-          fill: firing ? 'rgba(130,236,255,0.34)' : `rgba(88,210,255,${(ga*0.22).toFixed(2)})`,
-          stroke: `rgba(196,248,255,${ga.toFixed(2)})`
-        });
-      }
-      drawBoard(glows);
-
-      const dHit = firing ? Math.sin(clamp01(fireU * 2.2) * Math.PI) : 0;
+      const shudder = firing ? Math.sin(t * 110) * 0.015 : 0;
       queueCard3D({
-        gx: tx, gy: ty + dHit * 0.12, gz: 0.14,
-        pitchX: -dHit * 0.26, art: '#384b61', atk: '5', hp: t < fireStart + 0.06 ? '7' : '1',
-        flash: firing ? (0.45 + 0.55 * (1 - fireU)) : (afterT >= 0 && afterT < 0.18 ? (1 - afterT / 0.18) * 0.4 : 0),
-        flashCol: '196,248,255'
+        gx: tx, gy: ty, gz: 0.14, pitchX: shudder, rollY: -shudder,
+        art: '#364d63', atk: '4', hp: t >= tFire + 0.12 ? '1' : '7',
+        flash: firing ? 0.65 + Math.sin(t * 60) * 0.2 : 0, flashCol: '170,245,255'
       });
-      queueCard3D({ gx: sx, gy: sy, gz: az, art: '#29485c', atk: '2', hp: '5', flash: aFlash, flashCol: '170,240,255' });
+      queueCard3D({ gx: sx, gy: sy, gz: az, art: '#28465e', atk: '6', hp: '5', flash: aFlash, flashCol: '160,244,255' });
 
-      if (t < 0.46) {
-        const u = clamp01(t / 0.32);
-        const p0 = project(sx, sy, az + 0.25), p1 = project(sx, sy, 4.4);
-        pushDraw(p0.vz - 0.5, () => {
-          ctx.strokeStyle = `rgba(140,234,255,${((1 - Math.abs(u - 0.5) * 1.4) * 0.55).toFixed(2)})`;
-          ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+      if (t < tFire + 0.08) {
+        const u = clamp01(t / tLock);
+        const r1 = 0.88 - easeOutCubic(u) * 0.26;
+        const r2 = 0.46 + easeOutCubic(u) * 0.14;
+        const rot1 = t * 2.4, rot2 = -t * 3.2;
+        const oct1 = Array.from({ length: 8 }, (_, i) => {
+          const a = rot1 + (i / 8) * Math.PI * 2;
+          return project(tx + Math.cos(a) * r1, ty + Math.sin(a) * r1, 0.04);
+        });
+        const oct2 = Array.from({ length: 8 }, (_, i) => {
+          const a = rot2 + (i / 8) * Math.PI * 2;
+          return project(tx + Math.cos(a) * r2, ty + Math.sin(a) * r2, 0.05);
+        });
+        pushDraw(project(tx, ty, 0.04).vz + 2, () => {
+          drawPoly(oct1, null, `rgba(110,234,255,${(u * 0.90).toFixed(2)})`, 1.8);
+          drawPoly(oct2, null, `rgba(255,224,118,${(u * 0.85).toFixed(2)})`, 1.4);
+          const p0 = project(tx, ty, 0.06), p1 = project(tx, ty, 4.8);
+          ctx.strokeStyle = `rgba(160,244,255,${(u * 0.55).toFixed(2)})`; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
         });
       }
 
-      if (t < 1.35) {
-        const ringA = firing ? 1.0 : (afterT >= 0 ? Math.max(0, 1 - afterT / 0.40) : lockU);
-        const rOuter = firing ? (0.64 + Math.sin(fireU * Math.PI) * 0.14) : (1.18 - easeOutCubic(lockU) * 0.56);
-        const rInner = firing ? 0.38 : (0.72 - easeOutCubic(lockU) * 0.36);
-        const rot1 = t * 2.4, rot2 = -t * 3.6;
-        const ptsO = Array.from({ length: 8 }, (_, i) => { const a = rot1 + (i / 8) * Math.PI * 2; return project(tx + Math.cos(a) * rOuter, ty + Math.sin(a) * rOuter, 0.04); });
-        const ptsI = Array.from({ length: 8 }, (_, i) => { const a = rot2 + (i / 8) * Math.PI * 2; return project(tx + Math.cos(a) * rInner, ty + Math.sin(a) * rInner, 0.05); });
-        pushDraw(project(tx, ty, 0.04).vz + 3, () => {
-          drawPoly(ptsO, null, `rgba(120,232,255,${(ringA * 0.90).toFixed(2)})`, 2.0);
-          drawPoly(ptsI, `rgba(110,226,255,${(ringA * 0.16).toFixed(2)})`, `rgba(220,252,255,${(ringA * 0.95).toFixed(2)})`, 1.6);
-          const c = project(tx, ty, 0.05);
-          ctx.strokeStyle = `rgba(180,246,255,${(ringA * 0.85).toFixed(2)})`; ctx.lineWidth = 1.4;
-          ctx.beginPath(); ctx.moveTo(c.x - 16, c.y); ctx.lineTo(c.x + 16, c.y); ctx.moveTo(c.x, c.y - 12); ctx.lineTo(c.x, c.y + 12); ctx.stroke();
-        });
-      }
-
-      if (t >= 0.20 && t < fireStart) {
-        const gu = (t - 0.20) / (fireStart - 0.20);
-        const pT = project(tx, ty, 4.8), pB = project(tx, ty, 4.8 - easeInCubic(gu) * 4.65);
-        pushDraw(pB.vz - 1, () => {
-          ctx.strokeStyle = `rgba(170,244,255,${(0.45 + gu * 0.5).toFixed(2)})`;
-          ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(pT.x, pT.y); ctx.lineTo(pB.x, pB.y); ctx.stroke();
-        });
-      }
-
-      if (firing || (afterT >= 0 && afterT < 0.22)) {
-        const beamEnv = firing ? (fireU < 0.12 ? fireU / 0.12 : (fireU > 0.80 ? (1 - fireU) / 0.20 : 1.0)) : (1 - afterT / 0.22) * 0.35;
-        const pulse = 0.88 + Math.sin(t * 75) * 0.12;
-        const pB = project(tx, ty, 0.14), pT = project(tx, ty, 5.2);
-        pushDraw(pB.vz - 1.5, () => {
+      if (firing) {
+        const env = fireU < 0.12 ? fireU / 0.12 : (fireU > 0.78 ? (1 - fireU) / 0.22 : 1.0);
+        const pGround = project(tx, ty, 0.08);
+        const pSky = project(tx, ty, 5.2);
+        pushDraw(pGround.vz - 1.5, () => {
           ctx.lineCap = 'butt';
-          ctx.strokeStyle = `rgba(64,196,255,${(beamEnv * 0.34).toFixed(2)})`; ctx.lineWidth = 42 * beamEnv * pulse;
-          ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(128,236,255,${(beamEnv * 0.72).toFixed(2)})`; ctx.lineWidth = 20 * beamEnv * pulse;
-          ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(244,254,255,${(beamEnv * 0.98).toFixed(2)})`; ctx.lineWidth = 7 * beamEnv;
-          ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(56,188,255,${(env * 0.34).toFixed(2)})`; ctx.lineWidth = 38 * env;
+          ctx.beginPath(); ctx.moveTo(pSky.x, pSky.y); ctx.lineTo(pGround.x, pGround.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(130,238,255,${(env * 0.78).toFixed(2)})`; ctx.lineWidth = 18 * env;
+          ctx.beginPath(); ctx.moveTo(pSky.x, pSky.y); ctx.lineTo(pGround.x, pGround.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(248,254,255,${(env * 0.98).toFixed(2)})`; ctx.lineWidth = 6 * env;
+          ctx.beginPath(); ctx.moveTo(pSky.x, pSky.y); ctx.lineTo(pGround.x, pGround.y); ctx.stroke();
 
           for (let k = 0; k < 3; k++) {
-            const su = ((fireU * 2.4 + k * 0.33) % 1);
-            const sz = 4.6 * (1 - su) + 0.20;
-            const ringPts = Array.from({ length: 12 }, (_, i) => {
+            const ru = ((fireU * 2.4 + k * 0.33) % 1);
+            const rz = 4.2 * (1 - ru) + 0.15;
+            const ring = Array.from({ length: 12 }, (_, i) => {
               const a = (i / 12) * Math.PI * 2;
-              return project(tx + Math.cos(a) * 0.36, ty + Math.sin(a) * 0.36, sz);
+              return project(tx + Math.cos(a) * 0.34, ty + Math.sin(a) * 0.34, rz);
             });
-            drawPoly(ringPts, null, `rgba(225,253,255,${(beamEnv * (1 - su * 0.5) * 0.9).toFixed(2)})`, 2.0);
+            drawPoly(ring, null, `rgba(220,252,255,${((1 - ru) * env * 0.85).toFixed(2)})`, 1.6);
           }
         });
 
-        const swU = clamp01((t - fireStart) / 0.56);
-        const rW1 = 0.25 + easeOutCubic(swU) * 1.45, rW2 = 0.18 + easeOutCubic(clamp01(swU * 1.3)) * 0.95;
-        const aW = 1 - swU;
-        const wPts1 = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return project(tx + Math.cos(a) * rW1, ty + Math.sin(a) * rW1, 0.05); });
-        const wPts2 = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return project(tx + Math.cos(a) * rW2, ty + Math.sin(a) * rW2, 0.06); });
-        pushDraw(project(tx, ty, 0.05).vz + 2, () => {
-          drawPoly(wPts1, `rgba(110,230,255,${(aW * 0.18).toFixed(2)})`, `rgba(190,248,255,${(aW * 0.92).toFixed(2)})`, 2.2);
-          drawPoly(wPts2, null, `rgba(255,255,255,${(aW * 0.88).toFixed(2)})`, 1.6);
+        const waveU = (fireU * 1.8) % 1;
+        const wr = 0.25 + easeOutCubic(waveU) * 1.15;
+        const wPts = Array.from({ length: 16 }, (_, i) => {
+          const a = (i / 16) * Math.PI * 2;
+          return project(tx + Math.cos(a) * wr, ty + Math.sin(a) * wr, 0.05);
         });
-
-        for (const sp of orbitalSparks) {
-          const su = clamp01((t - fireStart) / 0.52);
-          const sx3 = tx + Math.cos(sp.a) * su * 1.55 * sp.spd;
-          const sy3 = ty + Math.sin(sp.a) * su * 1.55 * sp.spd;
-          const sz3 = 0.16 + su * 1.35 * sp.vz - su * su * 0.65;
-          const spp = project(sx3, sy3, sz3);
-          pushDraw(spp.vz - 0.5, () => pxRect(spp.x, spp.y, sp.sz, sp.sz, `rgba(196,248,255,${(1 - su).toFixed(2)})`));
-        }
+        pushDraw(project(tx, ty, 0.05).vz + 1, () => drawPoly(wPts, null, `rgba(140,242,255,${((1 - waveU) * env).toFixed(2)})`, 2.0));
+      } else if (t > tEnd && t < tEnd + 0.55) {
+        const cu = (t - tEnd) / 0.55, ca = 1 - cu;
+        const emb = Array.from({ length: 14 }, (_, i) => {
+          const a = (i / 14) * Math.PI * 2;
+          return project(tx + Math.cos(a) * 0.54, ty + Math.sin(a) * 0.54, 0.04);
+        });
+        pushDraw(project(tx, ty, 0.04).vz + 1, () => drawPoly(emb, `rgba(255,140,56,${(ca * 0.28).toFixed(2)})`, `rgba(255,196,96,${(ca * 0.80).toFixed(2)})`, 1.6));
       }
 
-      if (afterT >= 0 && afterT < 1.1) {
-        const ea = 1 - afterT / 1.1;
-        const ePts = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return project(tx + Math.cos(a) * 0.42, ty + Math.sin(a) * 0.42, 0.03); });
-        pushDraw(project(tx, ty, 0.03).vz + 3.5, () => drawPoly(ePts, `rgba(255,156,74,${(ea * 0.28).toFixed(2)})`, `rgba(255,216,132,${(ea * 0.72).toFixed(2)})`, 1.4));
-      }
-
-      if (t >= fireStart + 0.04) queuePopup(tx, ty, 0.56, '-6', '#88ecff', clamp01((t - (fireStart + 0.04)) / 0.78));
-      phaseTag.textContent = t < 0.32 ? '地面双层八角锁敌' : (t < fireStart ? '天基信标垂直测距' : (firing ? '天基轨道主光柱贯落!' : '灼热余烬冷却 (-6)'));
+      if (t >= tFire + 0.12) queuePopup(tx, ty, 0.62, '-6', '#84ecff', clamp01((t - tFire - 0.12) / 0.78));
+      phaseTag.textContent = t < tLock ? '双层八角轨道锁定环' : (t < tFire ? '0.14s 聚焦暗压' : (firing ? '垂直通天主光柱贯落!' : '灼热余烬环冷却'));
       flushQueue();
       return TOTAL;
     }
 
-    // 3. Giant Fireball High-Arc Lob -> Heavy Downward Impact + True Double-Sided 360° Flip (g-driven)
-    const fbBlastSparks = Array.from({ length: 24 }, (_, i) => ({
-      a: (i / 24) * Math.PI * 2 + (i % 5) * 0.15,
-      spd: 0.75 + (i % 6) * 0.24,
-      vz: 0.65 + (i % 5) * 0.34,
-      sz: (i % 3 === 0) ? 4 : 3
+    // 3. Giant Fireball Lob -> In-Place 360° Upward Launch
+    const fbSparks = Array.from({ length: 22 }, (_, i) => ({
+      a: (i / 22) * Math.PI * 2 + (i % 3) * 0.15,
+      spd: 0.75 + (i % 5) * 0.28,
+      vz: 0.85 + (i % 4) * 0.38,
+      sz: (i % 3 === 0) ? 5 : 3
     }));
 
-    function drawPixelFireball(wx, wy, wz, scale, spin) {
-      const p = project(wx, wy, wz);
-      const rPx = Math.max(8, p.s * 0.38 * scale);
+    function drawFireball3D(x, y, z, scale, spin) {
+      const p = project(x, y, z);
+      const rPx = Math.max(8, p.s * 0.36 * scale);
       pushDraw(p.vz - 1.2, () => {
-        ctx.save();
-        ctx.translate(Math.round(p.x), Math.round(p.y));
-        const g = ctx.createRadialGradient(0, 0, rPx * 0.2, 0, 0, rPx * 1.65);
-        g.addColorStop(0, 'rgba(255,214,96,0.58)');
-        g.addColorStop(0.55, 'rgba(255,96,34,0.28)');
-        g.addColorStop(1, 'rgba(255,48,18,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(0, 0, rPx * 1.65, 0, Math.PI * 2); ctx.fill();
-
-        for (let i = 0; i < 8; i++) {
-          const ang = spin + (i / 8) * Math.PI * 2;
-          const dist = rPx * (0.62 + (i % 2) * 0.22);
-          const sz = rPx * (0.48 - (i % 3) * 0.06);
-          pxRect(Math.cos(ang) * dist - sz * 0.5, Math.sin(ang) * dist - sz * 0.5, sz, sz, i % 2 === 0 ? '#e8481d' : '#ff7b29');
+        for (let i = 0; i < 6; i++) {
+          const ang = spin + (i / 6) * Math.PI * 2;
+          const ox = Math.cos(ang) * rPx * 0.55;
+          const oy = Math.sin(ang) * rPx * 0.45;
+          const lSz = rPx * 0.68;
+          pxRect(p.x + ox - lSz * 0.5, p.y + oy - lSz * 0.5, lSz, lSz, i % 2 === 0 ? '#d9481e' : '#ff6b24');
         }
-        pxRect(-rPx * 0.78, -rPx * 0.78, rPx * 1.56, rPx * 1.56, '#ff8e2b');
-        pxRect(-rPx * 0.52, -rPx * 0.52, rPx * 1.04, rPx * 1.04, '#ffd859');
-        pxRect(-rPx * 0.28, -rPx * 0.28, rPx * 0.56, rPx * 0.56, '#fffbe0');
-        ctx.restore();
+        pxRect(p.x - rPx * 0.78, p.y - rPx * 0.78, rPx * 1.56, rPx * 1.56, '#ff8e2b');
+        pxRect(p.x - rPx * 0.50, p.y - rPx * 0.50, rPx, rPx, '#ffd859');
+        pxRect(p.x - rPx * 0.25, p.y - rPx * 0.25, rPx * 0.50, rPx * 0.50, '#fffbe0');
       });
     }
 
     function renderFireball(t) {
       const g = host.gravity;
       const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
-      const z0 = 0.96, z1 = 0.24, apexZ = 2.55;
+      const dx = tx - sx, dy = ty - sy, dist = Math.hypot(dx, dy);
+      const ux = dx / dist, uy = dy / dist;
+      const aimYaw = Math.atan2(dy, dx) - Math.PI * 0.5;
+
+      const x0 = sx + ux * 0.28, y0 = sy + uy * 0.28, z0 = 0.96;
+      const x1 = tx, y1 = ty, z1 = 0.24;
+      const apexZ = 2.52;
       const vz0 = Math.sqrt(2 * g * Math.max(0.2, apexZ - z0));
       const tUp = vz0 / g;
       const tDown = Math.sqrt(2 * Math.max(0.2, apexZ - z1) / g);
-      const T_FLIGHT = tUp + tDown;
-      const CHARGE_T = 0.30;
-      const HIT_T = CHARGE_T + T_FLIGHT;
-      const hitDt = t - HIT_T;
+      const tFlight = tUp + tDown;
 
-      // Card launched into true double-sided 360-deg flip along incoming fireball momentum (+0.28, +0.30)
-      const launch = PasswatchStage.evalUpwardLaunch(hitDt, {
+      const chargeT = 0.30;
+      const tHit = chargeT + tFlight;
+      const launch = PasswatchStage.evalUpwardLaunch(t - tHit, {
         mode: 'shockwave',
         g,
         baseX: tx,
         baseY: ty,
         baseZ: 0.14,
         peakZ: 1.98,
-        knockX: 0.28,
-        knockY: 0.30,
         flipSign: -1
       });
-      const TOTAL = HIT_T + Math.max(1.30, launch.T_ACTIVE + 0.65);
+      const TOTAL = tHit + launch.T_ACTIVE + 0.36;
 
-      let az = 0.14, apitch = 0, aFlash = 0;
-      if (t < CHARGE_T) {
-        const u = easeOutCubic(t / CHARGE_T);
-        az = 0.14 + 0.58 * u; apitch = -0.22 * u; aFlash = u * 0.42;
-      } else if (t < CHARGE_T + 0.16) {
-        const u = (t - CHARGE_T) / 0.16;
-        az = 0.72 + Math.sin(u * Math.PI) * 0.14; apitch = -0.22 + Math.sin(u * Math.PI) * 0.28; aFlash = (1 - u) * 0.42;
+      let az = 0.14, ayaw = 0, apitch = 0, aFlash = 0;
+      if (t < chargeT) {
+        const u = easeOutCubic(t / chargeT);
+        az = 0.14 + 0.56 * u; ayaw = aimYaw * u; apitch = -0.20 * u; aFlash = u * 0.45;
+      } else if (t < chargeT + 0.14) {
+        const u = (t - chargeT) / 0.14;
+        az = 0.70; ayaw = aimYaw; apitch = -0.20 + 0.42 * easeOutCubic(u); aFlash = (1 - u) * 0.4;
       } else {
-        const u = easeInOutQuad(clamp01((t - (CHARGE_T + 0.16)) / 0.26));
-        az = 0.72 * (1 - u) + 0.14 * u; apitch = -0.22 * (1 - u);
+        const u = easeInOutQuad(clamp01((t - chargeT - 0.14) / 0.30));
+        az = 0.70 * (1 - u) + 0.14 * u; ayaw = aimYaw * (1 - u); apitch = 0.22 * (1 - u);
       }
 
-      let shake = launch.shake;
-      if (hitDt >= 0 && hitDt < 0.06) shake = Math.max(shake, 6.2);
-      else if (hitDt >= 0.06 && hitDt < 0.30) shake = Math.max(shake, (1 - (hitDt - 0.06) / 0.24) * 5.0);
+      const hitDt = t - tHit;
+      const glowA = hitDt >= 0 && hitDt < 0.75 ? (1 - hitDt / 0.75) : 0;
+      const shake = Math.max(launch.shake, hitDt >= 0 && hitDt < 0.26 ? (1 - hitDt / 0.26) * 6.4 : 0);
       cam.state.shakeX = shake * Math.sin(t * 155);
       cam.state.shakeY = shake * Math.cos(t * 175);
 
-      const glows = [];
-      if (hitDt >= 0 && hitDt < 1.15) {
-        const ga = clamp01(1 - hitDt / 1.15);
-        glows.push({
-          c: 1, r: 1, a: ga,
-          fill: `rgba(255,104,36,${(ga * 0.30).toFixed(2)})`,
-          stroke: `rgba(255,214,104,${ga.toFixed(2)})`
-        });
-      }
-      drawBoard(glows);
+      drawBoard(glowA, '255,124,44');
 
       if (launch.landP >= 0) {
-        const la = 1 - launch.landP, lr = 0.34 + easeOutCubic(launch.landP) * 0.78;
-        const lPts = Array.from({ length: 12 }, (_, i) => {
-          const ang = (i / 12) * Math.PI * 2;
+        const la = 1 - launch.landP, lr = 0.36 + easeOutCubic(launch.landP) * 0.72;
+        const lPts = Array.from({ length: 14 }, (_, i) => {
+          const ang = (i / 14) * Math.PI * 2;
           return project(launch.gx + Math.cos(ang) * lr, launch.gy + Math.sin(ang) * lr, 0.03);
         });
-        pushDraw(project(launch.gx, launch.gy, 0.03).vz + 4, () => drawPoly(lPts, null, `rgba(232,218,192,${(la * 0.84).toFixed(2)})`, 1.7));
+        pushDraw(project(launch.gx, launch.gy, 0.03).vz + 4, () => drawPoly(lPts, null, `rgba(232,218,192,${(la * 0.75).toFixed(2)})`, 1.5));
       }
 
-      const dFlash = (hitDt >= 0 && hitDt < 0.16) ? 1.0 : launch.flash;
       queueCard3D({
         gx: launch.gx, gy: launch.gy, gz: launch.gz,
         pitchX: launch.pitchX, rollY: launch.rollY, yawZ: launch.yawZ,
-        art: '#3b4f66', atk: '4', hp: hitDt >= 0.03 ? '2' : '8',
-        flash: dFlash, flashCol: '255,210,124'
+        art: '#364d63', atk: '4', hp: hitDt >= 0.02 ? '1' : '7',
+        flash: launch.flash, flashCol: '255,190,96'
       });
-      queueCard3D({
-        gx: sx, gy: sy, gz: az, pitchX: apitch, yawZ: -0.62,
-        art: '#632c24', atk: '6', hp: '6', flash: aFlash, flashCol: '255,180,96'
-      });
+      queueCard3D({ gx: sx, gy: sy, gz: az, pitchX: apitch, yawZ: ayaw, art: '#612a22', atk: '6', hp: '6', flash: aFlash, flashCol: '255,180,96' });
 
-      if (t < CHARGE_T) {
-        const u = easeOutCubic(t / CHARGE_T);
-        drawPixelFireball(sx + 0.18, sy + 0.22, 0.38 + u * 0.58, 0.25 + u * 0.85, t * 9);
-      } else if (t <= HIT_T) {
-        const ft = t - CHARGE_T;
-        const u = ft / T_FLIGHT;
-        const fx = sx + 0.18 + (tx - (sx + 0.18)) * u;
-        const fy = sy + 0.22 + (ty - (sy + 0.22)) * u;
+      if (t < chargeT) {
+        const u = easeOutCubic(t / chargeT);
+        drawFireball3D(x0, y0, 0.38 + u * (z0 - 0.38), 0.28 + u * 0.82, t * 8);
+      } else if (t <= tHit) {
+        const ft = t - chargeT;
+        const u = ft / tFlight;
+        const fx = x0 + (x1 - x0) * u;
+        const fy = y0 + (y1 - y0) * u;
         const fz = Math.max(z1, z0 + vz0 * ft - 0.5 * g * ft * ft);
 
-        const shadowA = clamp01(0.46 - (fz - 0.24) * 0.12);
-        const shadowR = 0.28 + Math.max(0, 1 - (fz - 0.24) * 0.25) * 0.24;
-        const sPts = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return project(fx + Math.cos(a) * shadowR, fy + Math.sin(a) * shadowR, 0.02); });
-        pushDraw(project(fx, fy, 0.02).vz + 6, () => drawPoly(sPts, `rgba(255,112,38,${shadowA.toFixed(2)})`, null));
+        const lightR = 0.48 + (fz / apexZ) * 0.52;
+        const lightA = 0.34 - (fz / apexZ) * 0.14;
+        const glPts = Array.from({ length: 12 }, (_, i) => {
+          const a = (i / 12) * Math.PI * 2;
+          return project(fx + Math.cos(a) * lightR, fy + Math.sin(a) * lightR, 0.02);
+        });
+        pushDraw(project(fx, fy, 0.02).vz + 6, () => drawPoly(glPts, `rgba(255,112,32,${lightA.toFixed(2)})`, null));
 
         for (let k = 1; k <= 12; k++) {
           const tft = Math.max(0, ft - k * 0.022);
-          const tu = tft / T_FLIGHT;
-          const tfx = sx + 0.18 + (tx - (sx + 0.18)) * tu;
-          const tfy = sy + 0.22 + (ty - (sy + 0.22)) * tu;
-          const tfz = Math.max(z1, z0 + vz0 * tft - 0.5 * g * tft * tft);
-          const tp = project(tfx, tfy, tfz);
-          const a = (1 - k / 13) * 0.88;
-          const sz = Math.max(3, (1 - k / 15) * 11);
-          const col = k <= 4 ? `rgba(255,176,68,${a.toFixed(2)})` : (k <= 8 ? `rgba(236,78,32,${(a * 0.85).toFixed(2)})` : `rgba(82,74,72,${(a * 0.55).toFixed(2)})`);
+          const tu = tft / tFlight;
+          const txk = x0 + (x1 - x0) * tu;
+          const tyk = y0 + (y1 - y0) * tu;
+          const tzk = Math.max(z1, z0 + vz0 * tft - 0.5 * g * tft * tft);
+          const tp = project(txk, tyk, tzk);
+          const sz = Math.max(3, (1 - k / 14) * 11);
+          const col = k <= 4 ? 'rgba(255,180,68,0.85)' : (k <= 8 ? 'rgba(232,78,32,0.68)' : 'rgba(92,76,72,0.45)');
           pushDraw(tp.vz - 0.4, () => pxRect(tp.x - sz * 0.5, tp.y - sz * 0.5, sz, sz, col));
         }
 
-        drawPixelFireball(fx, fy, fz, 1.12, t * 11);
-      } else {
-        // Keep expanding incandescent fireball core visible through 0.06s hit-stop so it never vanishes abruptly
-        if (hitDt < 0.14) {
-          const coreU = hitDt / 0.14;
-          drawPixelFireball(tx, ty, 0.26 + coreU * 0.18, 1.25 + coreU * 0.55, t * 14);
-        }
-
-        if (hitDt < 0.64) {
-          const bu = hitDt / 0.64, a = 1 - bu;
-          const r1 = 0.30 + easeOutCubic(bu) * 1.55, r2 = 0.20 + easeOutCubic(clamp01(bu * 1.35)) * 1.05;
-          const w1 = Array.from({ length: 16 }, (_, i) => { const ang = (i / 16) * Math.PI * 2; return project(tx + Math.cos(ang) * r1, ty + Math.sin(ang) * r1, 0.05); });
-          const w2 = Array.from({ length: 16 }, (_, i) => { const ang = (i / 16) * Math.PI * 2; return project(tx + Math.cos(ang) * r2, ty + Math.sin(ang) * r2, 0.06); });
-          pushDraw(project(tx, ty, 0.05).vz + 2, () => {
-            drawPoly(w1, `rgba(255,102,34,${(a * 0.24).toFixed(2)})`, `rgba(255,198,86,${(a * 0.94).toFixed(2)})`, 2.4);
-            drawPoly(w2, null, `rgba(255,248,206,${(a * 0.92).toFixed(2)})`, 1.8);
-          });
-
-          for (let i = 0; i < 12; i++) {
-            const ang = (i / 12) * Math.PI * 2 + bu * 1.1;
-            const dist = (0.14 + easeOutCubic(bu) * 0.65) * (0.7 + (i % 3) * 0.2);
-            const cz = 0.18 + easeOutCubic(bu) * (0.75 + (i % 4) * 0.24);
-            const cp = project(tx + Math.cos(ang) * dist, ty + Math.sin(ang) * dist, cz);
-            const sz = (1 - bu * 0.5) * (13 - (i % 3) * 2.5);
-            const col = bu < 0.35 ? `rgba(255,194,76,${(a * 0.92).toFixed(2)})` : (bu < 0.7 ? `rgba(238,84,32,${(a * 0.85).toFixed(2)})` : `rgba(88,78,74,${(a * 0.65).toFixed(2)})`);
-            pushDraw(cp.vz - 1.4, () => pxRect(cp.x - sz * 0.5, cp.y - sz * 0.5, sz, sz, col));
-          }
-
-          for (const sp of fbBlastSparks) {
-            const sx3 = tx + Math.cos(sp.a) * bu * 1.65 * sp.spd;
-            const sy3 = ty + Math.sin(sp.a) * bu * 1.65 * sp.spd;
-            const sz3 = 0.16 + bu * 1.55 * sp.vz - 0.5 * (g * 0.04) * bu * bu;
-            const spp = project(sx3, sy3, Math.max(0.04, sz3));
-            pushDraw(spp.vz - 0.6, () => pxRect(spp.x, spp.y, sp.sz, sp.sz, `rgba(255,${Math.round(215 - bu * 135)},64,${a.toFixed(2)})`));
-          }
-        }
-
-        if (hitDt < 1.25) {
-          const ea = 1 - hitDt / 1.25;
-          const ePts = Array.from({ length: 12 }, (_, i) => { const ang = (i / 12) * Math.PI * 2; return project(tx + Math.cos(ang) * 0.48, ty + Math.sin(ang) * 0.48, 0.03); });
-          pushDraw(project(tx, ty, 0.03).vz + 3.5, () => drawPoly(ePts, `rgba(255,96,30,${(ea * 0.30).toFixed(2)})`, `rgba(255,184,82,${(ea * 0.75).toFixed(2)})`, 1.5));
-        }
-
-        queuePopup(launch.gx, launch.gy, Math.max(0.58, launch.gz + 0.36), '-6', '#ff8e42', clamp01(hitDt / 0.82));
+        drawFireball3D(fx, fy, fz, 1.12, t * 11);
+      } else if (hitDt < 0.14) {
+        const cu = hitDt / 0.14;
+        drawFireball3D(tx, ty, 0.26 + cu * 0.18, 1.25 + cu * 0.55, t * 14);
       }
 
-      if (t < CHARGE_T) phaseTag.textContent = '牌首凝聚巨型熔火球';
-      else if (t <= HIT_T) phaseTag.textContent = `高耸重力抛物线 (g=${g})`;
-      else if (hitDt < 0.06) phaseTag.textContent = '烈焰砸落重定帧';
-      else if (launch.phase === 'air') phaseTag.textContent = `爆焰抛翻 · 空中 360° 翻转 ${launch.T_AIR.toFixed(2)}s`;
-      else if (launch.phase === 'bounce') phaseTag.textContent = '落地弹性微弹落尘';
-      else phaseTag.textContent = '余烬落定 (-6)';
+      if (hitDt >= 0 && hitDt < 0.68) {
+        const u = hitDt / 0.68, a = 1 - u;
+        const r1 = 0.26 + easeOutCubic(u) * 1.52;
+        const r2 = 0.16 + easeOutCubic(clamp01(u * 1.35)) * 0.96;
+        const w1 = Array.from({ length: 16 }, (_, i) => {
+          const ang = (i / 16) * Math.PI * 2;
+          return project(tx + Math.cos(ang) * r1, ty + Math.sin(ang) * r1, 0.05);
+        });
+        const w2 = Array.from({ length: 16 }, (_, i) => {
+          const ang = (i / 16) * Math.PI * 2;
+          return project(tx + Math.cos(ang) * r2, ty + Math.sin(ang) * r2, 0.06);
+        });
+        pushDraw(project(tx, ty, 0.05).vz + 2, () => {
+          drawPoly(w1, `rgba(255,96,32,${(a * 0.24).toFixed(2)})`, `rgba(255,168,64,${(a * 0.95).toFixed(2)})`, 2.2);
+          drawPoly(w2, null, `rgba(255,238,164,${(a * 0.90).toFixed(2)})`, 1.6);
+        });
 
+        for (let k = 0; k < 10; k++) {
+          const ang = (k / 10) * Math.PI * 2 + u * 1.2;
+          const rad = (0.14 + easeOutCubic(u) * 0.68) * (0.7 + (k % 3) * 0.18);
+          const pz = 0.22 + u * (0.65 + (k % 3) * 0.22);
+          const pp = project(tx + Math.cos(ang) * rad, ty + Math.sin(ang) * rad, pz);
+          const sz = (1 - u) * (15 + (k % 3) * 4) + 3;
+          const col = u < 0.28 ? `rgba(255,244,186,${a.toFixed(2)})`
+            : (u < 0.62 ? `rgba(255,118,38,${(a * 0.92).toFixed(2)})` : `rgba(88,68,64,${(a * 0.65).toFixed(2)})`);
+          pushDraw(pp.vz - 1.0, () => pxRect(pp.x - sz * 0.5, pp.y - sz * 0.5, sz, sz, col));
+        }
+
+        for (const sp of fbSparks) {
+          const sx3 = tx + Math.cos(sp.a) * u * 1.45 * sp.spd;
+          const sy3 = ty + Math.sin(sp.a) * u * 1.45 * sp.spd;
+          const sz3 = Math.max(0.04, 0.24 + u * 1.25 * sp.vz - 0.5 * (g * 0.042) * u * u);
+          const spp = project(sx3, sy3, sz3);
+          pushDraw(spp.vz - 0.8, () => pxRect(spp.x, spp.y, sp.sz, sp.sz, `rgba(255,212,96,${a.toFixed(2)})`));
+        }
+      }
+
+      if (hitDt >= 0.02) queuePopup(launch.gx, launch.gy, launch.gz + 0.36, '-6', '#ff8c38', clamp01((hitDt - 0.02) / 0.85));
+      phaseTag.textContent = t < chargeT ? '凝聚巨型熔火球' : (t <= tHit ? `高抛物线飞行 (g=${g})` : (launch.inAir ? '爆裂掀飞原地 360° 翻转!' : '余烬落定'));
       flushQueue();
       return TOTAL;
     }
@@ -695,9 +607,9 @@
       document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
       const notes = {
-        salvo: '全弹发射（8 枚齐射）：左右错峰弹出走独立 3D 三次贝塞尔曲线齐聚轰击并连环爆破',
-        orbital: '天基轨道激光打击：双层反向八角锁定环 + 垂直通天三层主光柱贯落 + 灼热余烬环',
-        fireball: '巨大火球高抛：高耸重力抛物线（地面实时投射暖橙动态火光）→ 烈焰爆裂将目标掀飞真双面 360° 翻转落地'
+        salvo:    '全弹发射：左右错峰弹出 8 枚微导弹走独立 3D 弧线齐聚连爆（目标原地受击无水平位移）',
+        orbital:  '天基武器激光打击：双层反向八角锁定环 → 垂直通天三层主光柱贯落 → 灼热余烬环',
+        fireball: '巨大火球高抛：高耸重力抛物线 → 烈焰爆裂将目标原地掀飞真双面 360° 翻转落地'
       };
       hudTag.textContent = notes[mode] || notes.salvo;
     }
@@ -708,12 +620,12 @@
       simTime += dt * host.timeScale;
       cam.update();
       ctx.clearRect(0, 0, W, H);
-      let total = 2.1;
-      if (mode === 'salvo') total = renderSalvo(simTime);
-      else if (mode === 'orbital') total = renderOrbital(simTime);
-      else total = renderFireball(simTime);
+      let total = 1.6;
+      if (mode === 'orbital') total = renderOrbital(simTime);
+      else if (mode === 'fireball') total = renderFireball(simTime);
+      else total = renderSalvo(simTime);
       if (host.autoLoop && simTime > total) simTime = 0;
-      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      camTag.textContent = cam.hudText ? cam.hudText(host.timeScale, host.gravity) : `t=${simTime.toFixed(2)}s · g=${host.gravity}`;
       requestAnimationFrame(render);
     }
 

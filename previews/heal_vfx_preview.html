@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Passwatch · 回复效果 3D 预览</title>
+  <title>Passwatch · 获得回复效果 3D 预览</title>
   <script src="stage_runtime.js"></script>
 </head>
 <body>
   <div class="pw-wrap">
     <div class="pw-bar">
       <div class="pw-grp">
-        <button data-mode="self" class="mode-btn">💚 自身直接回复</button>
-        <button data-mode="cast" class="mode-btn">✨ 指向治疗灌注</button>
+        <button data-mode="self" class="mode-btn">自身直接回复（再生 / 药水）</button>
+        <button data-mode="cast" class="mode-btn">指向治疗灌注（牧师 / 圣泉）</button>
       </div>
       <div class="pw-grp">
         <button id="btn-play">▶ 重播</button>
@@ -22,7 +22,7 @@
     <div class="pw-stage">
       <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
       <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
-      <div id="phase-tag" class="pw-hud pw-hud-tr">HEAL</div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">READY</div>
       <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
     </div>
   </div>
@@ -44,9 +44,10 @@
 
     let mode = host.params.mode || 'self';
     const cam = PasswatchStage.createOrbitCamera(canvas, {
-      yaw: -0.34, pitch: 0.68, dist: 6.4, targetZ: 0.22, fovScale: 1.40, centerY: 0.56,
+      yaw: -0.34, pitch: 0.65, dist: 6.5, targetZ: 0.24, fovScale: 1.40, centerY: 0.56,
       onClick: () => { simTime = 0; }
     });
+    host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
     function clamp01(x) { return clamp(x, 0, 1); }
@@ -85,9 +86,10 @@
       const grad = ctx.createLinearGradient(0, 0, 0, H);
       grad.addColorStop(0, '#1e2730'); grad.addColorStop(1, '#2f3d37');
       ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+
       const bx = 2.05, by = 2.25, bz0 = -0.22, bz1 = -0.02;
-      const top = [project(-bx, -by, bz1), project(bx, -by, bz1), project(bx, by, bz1), project(-bx, by, bz1)];
-      const bot = [project(-bx, -by, bz0), project(bx, -by, bz0), project(bx, by, bz0), project(-bx, by, bz0)];
+      const top = [project(-bx,-by,bz1), project(bx,-by,bz1), project(bx,by,bz1), project(-bx,by,bz1)];
+      const bot = [project(-bx,-by,bz0), project(bx,-by,bz0), project(bx,by,bz0), project(-bx,by,bz0)];
       const walls = [
         { pts: [bot[0], bot[1], top[1], top[0]], col: '#8d836b' },
         { pts: [bot[1], bot[2], top[2], top[1]], col: '#786f5a' },
@@ -125,7 +127,7 @@
       const {
         gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
         art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94',
-        atk = '3', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
+        atk = '4', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
         flash = 0, flashCol = '180,255,210', hpPulse = 0
       } = opts;
       const hw = 0.45, hh = 0.55, ht = 0.068;
@@ -143,8 +145,8 @@
       };
       const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
 
-      const shA = clamp01(0.44 - (gz - 0.14) * 0.14);
-      const shS = Math.max(0.55, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      const shA = clamp01(0.44 - (gz - 0.14) * 0.16);
+      const shS = Math.max(0.60, 1.0 - Math.max(0, gz - 0.14) * 0.12);
       pushDraw(project(gx, gy, 0.01).vz + 10, () => {
         drawPoly([
           project(gx - hw * shS, gy - hh * shS, 0.01),
@@ -155,70 +157,46 @@
       });
 
       const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
-      const faceDefs = [
-        { name: 'sideB', n: [0, -1, 0], verts: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#9c732e' },
-        { name: 'sideT', n: [0,  1, 0], verts: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#9c732e' },
-        { name: 'sideR', n: [1,  0, 0], verts: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#9c732e' },
-        { name: 'sideL', n: [-1, 0, 0], verts: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#9c732e' },
-        { name: 'front', n: [0,  0, 1], verts: [[-hw,-hh,ht],[hw,-hh,ht],[hw,hh,ht],[-hw,hh,ht]], col: frameCol },
+      const sideDefs = [
+        { n: [0, -1, 0], verts: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#9c732e' },
+        { n: [0,  1, 0], verts: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#9c732e' },
+        { n: [1,  0, 0], verts: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#9c732e' },
+        { n: [-1, 0, 0], verts: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#9c732e' },
       ];
-      for (const fd of faceDefs) {
-        const wn = rot(fd.n[0], fd.n[1], fd.n[2]);
-        const ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
-        const mc = {
-          x: (ws[0].x + ws[1].x + ws[2].x + ws[3].x) * 0.25,
-          y: (ws[0].y + ws[1].y + ws[2].y + ws[3].y) * 0.25,
-          z: (ws[0].z + ws[1].z + ws[2].z + ws[3].z) * 0.25
-        };
+      for (const sd of sideDefs) {
+        const wn = rot(sd.n[0], sd.n[1], sd.n[2]);
+        const ws = sd.verts.map(v => wpt(v[0], v[1], v[2]));
+        const mc = { x: (ws[0].x+ws[2].x)*0.5, y: (ws[0].y+ws[2].y)*0.5, z: (ws[0].z+ws[2].z)*0.5 };
         const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
-        const dot = wn.x * toCam.x + wn.y * toCam.y + wn.z * toCam.z;
-        if (dot <= 0) continue;
-        const facing = dot / (Math.hypot(toCam.x, toCam.y, toCam.z) || 1);
+        if (wn.x*toCam.x + wn.y*toCam.y + wn.z*toCam.z <= 0) continue;
         const pts = ws.map(w => project(w.x, w.y, w.z));
         const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
-        const ndl = clamp(0.62 + 0.45 * (wn.x * lightDir.x + wn.y * lightDir.y + wn.z * lightDir.z), 0.48, 1.15);
-
-        pushDraw(depth, () => {
-          if (fd.name === 'front') {
-            drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.5);
-            drawPoly([
-              ppt(-hw * 0.8, -hh * 0.82, ht + 0.008),
-              ppt( hw * 0.8, -hh * 0.82, ht + 0.008),
-              ppt( hw * 0.8,  hh * 0.82, ht + 0.008),
-              ppt(-hw * 0.8,  hh * 0.82, ht + 0.008)
-            ], art, '#5c431d', 1);
-            // Emblem silhouette
-            drawPoly([
-              ppt(0, hh * 0.34, ht + 0.015),
-              ppt(hw * 0.32, 0, ht + 0.015),
-              ppt(0, -hh * 0.34, ht + 0.015),
-              ppt(-hw * 0.32, 0, ht + 0.015)
-            ], '#4d7368', '#89c4a8', 1);
-
-            if (atk !== '' && facing > 0.24) {
-              const bl = ppt(-hw * 0.67, -hh * 0.67, ht + 0.02);
-              const br = ppt( hw * 0.67, -hh * 0.67, ht + 0.02);
-              pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
-              const boxS = 14 + Math.round(hpPulse * 4);
-              pxRect(br.x - boxS * 0.5, br.y - boxS * 0.5, boxS, boxS, hpPulse > 0.1 ? '#36b872' : hpCol);
-              if (hpPulse > 0.1) {
-                ctx.strokeStyle = '#d4ffe4';
-                ctx.lineWidth = 1.4;
-                ctx.strokeRect(Math.round(br.x - boxS * 0.5), Math.round(br.y - boxS * 0.5), boxS, boxS);
-              }
-              ctx.fillStyle = '#fff';
-              ctx.font = 'bold 11px monospace';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
-              ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
-            }
-            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.56).toFixed(2)})`, null);
-          } else {
-            drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
-          }
-        });
+        const ndl = clamp(0.62 + 0.45 * (wn.x*lightDir.x + wn.y*lightDir.y + wn.z*lightDir.z), 0.48, 1.12);
+        pushDraw(depth, () => drawPoly(pts, shadeHex(sd.col, ndl), '#473314', 0.9));
       }
+
+      const topPts = [ppt(-hw,-hh,ht), ppt(hw,-hh,ht), ppt(hw,hh,ht), ppt(-hw,hh,ht)];
+      const topDepth = (topPts[0].vz + topPts[1].vz + topPts[2].vz + topPts[3].vz) * 0.25;
+      pushDraw(topDepth, () => {
+        drawPoly(topPts, frameCol, rimCol, 1.5);
+        drawPoly([
+          ppt(-hw*0.80, -hh*0.82, ht+0.008),
+          ppt( hw*0.80, -hh*0.82, ht+0.008),
+          ppt( hw*0.80,  hh*0.82, ht+0.008),
+          ppt(-hw*0.80,  hh*0.82, ht+0.008)
+        ], art, '#5c431d', 1);
+        if (atk !== '') {
+          const bl = ppt(-hw*0.67, -hh*0.67, ht+0.02);
+          const br = ppt( hw*0.67, -hh*0.67, ht+0.02);
+          const pExpand = Math.round(hpPulse * 2);
+          pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
+          pxRect(br.x - 7 - pExpand, br.y - 7 - pExpand, 14 + pExpand * 2, 14 + pExpand * 2, hpCol);
+          ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
+          ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
+        }
+        if (flash > 0.01) drawPoly(topPts, `rgba(${flashCol},${(flash * 0.72).toFixed(2)})`, null);
+      });
     }
 
     function queuePopup(gx, gy, gz, text, color, p) {
@@ -226,269 +204,189 @@
       const pos = project(gx, gy, gz + easeOutCubic(p) * 0.62);
       const a = p < 0.72 ? 1 : (1 - (p - 0.72) / 0.28);
       pushDraw(pos.vz - 5, () => {
-        ctx.save();
-        ctx.globalAlpha = clamp01(a);
-        ctx.font = 'bold 16px monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#0d1218';
-        ctx.fillText(text, Math.round(pos.x + 1.5), Math.round(pos.y + 1.5));
-        ctx.fillStyle = color;
-        ctx.fillText(text, Math.round(pos.x), Math.round(pos.y));
+        ctx.save(); ctx.globalAlpha = clamp01(a);
+        ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#0d1218'; ctx.fillText(text, Math.round(pos.x + 1.5), Math.round(pos.y + 1.5));
+        ctx.fillStyle = color; ctx.fillText(text, Math.round(pos.x), Math.round(pos.y));
         ctx.restore();
       });
     }
 
-    // 14 deterministic pixel cross-sparkles & rising motes
-    const motes = Array.from({ length: 14 }, (_, i) => ({
+    const healMotes = Array.from({ length: 14 }, (_, i) => ({
       ang: (i / 14) * Math.PI * 2 + (i % 3) * 0.22,
-      rad: 0.24 + (i % 4) * 0.14,
-      delay: (i % 7) * 0.042,
-      vz: 0.78 + (i % 5) * 0.16,
-      spin: (i % 2 === 0 ? 1 : -1) * 1.4,
-      isCross: i % 2 === 0,
-      isGold: i % 3 === 0
+      rad: 0.24 + (i % 4) * 0.11,
+      delay: (i % 5) * 0.04,
+      spd: 0.72 + (i % 3) * 0.22,
+      isCross: i % 2 === 0
     }));
 
-    function drawPixelCross(cx, cy, arm, color, alpha) {
-      if (alpha <= 0.02) return;
-      ctx.save();
-      ctx.globalAlpha = clamp01(alpha);
-      const x = Math.round(cx), y = Math.round(cy), a = Math.max(1, Math.round(arm));
-      pxRect(x - a, y, a * 2 + 1, 1, color);
-      pxRect(x, y - a, 1, a * 2 + 1, color);
-      pxRect(x, y, 1, 1, '#ffffff');
-      ctx.restore();
-    }
+    // Grounded emerald-gold healing burst (zero vertical card hop, zero horizontal shift)
+    function renderHealBurst(gx, gy, dt, hpBefore, hpAfter, amountText) {
+      if (dt < 0) return;
 
-    // Shared terminal heal burst on target unit (used by both Self Heal and Targeted Heal)
-    function queueHealBurst(gx, gy, ht, cardZ) {
-      if (ht < 0 || ht > 0.72) return;
-      const waveU = clamp01(ht / 0.48);
-      const partU = clamp01(ht / 0.62);
-
-      // 1. Emerald-gold octagonal ground restorative ring
+      const waveU = clamp01(dt / 0.48);
       if (waveU < 1) {
-        const r = 0.26 + easeOutCubic(waveU) * 0.88;
-        const a = 1 - waveU;
-        const pts = Array.from({ length: 8 }, (_, i) => {
-          const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
-          return project(gx + Math.cos(ang) * r, gy + Math.sin(ang) * r, 0.03);
+        const wa = 1 - waveU;
+        const r1 = 0.28 + easeOutCubic(waveU) * 0.78;
+        const r2 = 0.20 + easeOutCubic(clamp01(waveU * 1.35)) * 0.52;
+        const ring1 = Array.from({ length: 8 }, (_, i) => {
+          const a = (i / 8) * Math.PI * 2 + 0.39;
+          return project(gx + Math.cos(a) * r1, gy + Math.sin(a) * r1, 0.04);
         });
-        const innerR = r * 0.72;
-        const innerPts = Array.from({ length: 8 }, (_, i) => {
-          const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;
-          return project(gx + Math.cos(ang) * innerR, gy + Math.sin(ang) * innerR, 0.035);
+        const ring2 = Array.from({ length: 8 }, (_, i) => {
+          const a = (i / 8) * Math.PI * 2 + 0.39;
+          return project(gx + Math.cos(a) * r2, gy + Math.sin(a) * r2, 0.05);
         });
-        pushDraw(project(gx, gy, 0.03).vz + 4, () => {
-          drawPoly(pts, `rgba(78, 232, 141, ${(a * 0.20).toFixed(2)})`, `rgba(78, 232, 141, ${(a * 0.92).toFixed(2)})`, 1.9);
-          drawPoly(innerPts, null, `rgba(255, 228, 132, ${(a * 0.75).toFixed(2)})`, 1.2);
-        });
-      }
-
-      // 2. Soft low-opacity vertical emerald-gold aura veil
-      if (ht < 0.46) {
-        const veilA = Math.sin(clamp01(ht / 0.46) * Math.PI);
-        const pB = project(gx, gy, cardZ + 0.02);
-        const pT = project(gx, gy, cardZ + 1.05);
-        pushDraw(pB.vz - 0.6, () => {
-          ctx.strokeStyle = `rgba(78, 232, 141, ${(veilA * 0.18).toFixed(2)})`;
-          ctx.lineWidth = 34;
-          ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(255, 242, 178, ${(veilA * 0.28).toFixed(2)})`;
-          ctx.lineWidth = 12;
-          ctx.stroke();
+        pushDraw(project(gx, gy, 0.04).vz + 2, () => {
+          drawPoly(ring1, `rgba(78,232,141,${(wa * 0.16).toFixed(2)})`, `rgba(110,245,164,${(wa * 0.90).toFixed(2)})`, 1.8);
+          drawPoly(ring2, null, `rgba(255,232,146,${(wa * 0.88).toFixed(2)})`, 1.4);
         });
       }
 
-      // 3. Rising pixel cross-sparkles and emerald/gold motes
-      for (const m of motes) {
-        const lt = ht - m.delay;
-        if (lt <= 0 || lt >= 0.52) continue;
-        const u = lt / 0.52;
-        const a = u < 0.2 ? (u / 0.2) : (1 - (u - 0.2) / 0.8);
-        const ang = m.ang + lt * m.spin;
-        const rad = m.rad * (1 + u * 0.22);
-        const wz = cardZ + 0.05 + easeOutCubic(u) * m.vz;
-        const p = project(gx + Math.cos(ang) * rad, gy + Math.sin(ang) * rad, wz);
-        const col = m.isGold ? '#ffe484' : '#5cf29b';
-        pushDraw(p.vz - 1.2, () => {
-          if (m.isCross) drawPixelCross(p.x, p.y, 2.4, col, a * 0.95);
-          else {
-            ctx.save();
-            ctx.globalAlpha = clamp01(a * 0.88);
-            pxRect(p.x - 1.5, p.y - 1.5, 3, 3, col);
-            ctx.restore();
+      for (const m of healMotes) {
+        const mu = clamp01((dt - m.delay) / 0.62);
+        if (mu <= 0 || mu >= 1) continue;
+        const ma = mu < 0.2 ? mu / 0.2 : (1 - (mu - 0.2) / 0.8);
+        const mx = gx + Math.cos(m.ang + mu * 0.9) * m.rad;
+        const my = gy + Math.sin(m.ang + mu * 0.9) * m.rad;
+        const mz = 0.22 + easeOutCubic(mu) * 0.84 * m.spd;
+        const mp = project(mx, my, mz);
+        pushDraw(mp.vz - 1.5, () => {
+          ctx.save(); ctx.globalAlpha = clamp01(ma);
+          if (m.isCross) {
+            pxRect(mp.x - 2, mp.y, 5, 1, '#5cf29b');
+            pxRect(mp.x, mp.y - 2, 1, 5, '#ffe484');
+          } else {
+            pxRect(mp.x - 1.5, mp.y - 1.5, 3, 3, '#a8ffd0');
           }
+          ctx.restore();
         });
+      }
+
+      if (dt >= 0.06) {
+        queuePopup(gx, gy, 0.54, amountText, '#7dffae', clamp01((dt - 0.06) / 0.78));
       }
     }
 
-    // Mode 1: Direct self heal (0.68s active + 0.72s settle)
+    // 1. Self Direct Heal: Card stays completely grounded (gz = 0.14, zero hop)
     function renderSelfHeal(t) {
-      const TOTAL = 1.45;
-      const TRIGGER_T = 0.12;
-      const ht = t - TRIGGER_T;
+      const TOTAL = 1.24;
+      const gx = 0, gy = 0;
+      const dt = t - 0.06;
 
-      const liftU = ht >= 0 && ht <= 0.40 ? Math.sin((ht / 0.40) * Math.PI) : 0;
-      const flashU = ht >= 0 && ht <= 0.34 ? Math.sin((ht / 0.34) * Math.PI) : 0;
-      const healed = ht >= 0.04;
-      const hpPulse = ht >= 0.04 && ht <= 0.32 ? Math.sin(((ht - 0.04) / 0.28) * Math.PI) : 0;
-      const popP = ht >= 0.04 ? clamp01((ht - 0.04) / 0.64) : -1;
-
-      const glows = [];
-      if (ht >= 0 && ht < 0.52) {
-        const ga = Math.sin(clamp01(ht / 0.52) * Math.PI);
-        glows.push({
-          c: 0, r: 0, a: ga,
-          fill: `rgba(78, 232, 141, ${(ga * 0.22).toFixed(2)})`,
-          stroke: `rgba(142, 255, 186, ${(ga * 0.90).toFixed(2)})`
-        });
+      let flash = 0, hpPulse = 0, glowA = 0;
+      if (dt >= 0 && dt < 0.68) {
+        const u = dt / 0.68;
+        flash = u < 0.25 ? (u / 0.25) * 0.56 : (1 - (u - 0.25) / 0.75) * 0.56;
+        hpPulse = dt >= 0.14 && dt < 0.38 ? Math.sin(((dt - 0.14) / 0.24) * Math.PI) : 0;
+        glowA = Math.sin(u * Math.PI) * 0.90;
       }
 
-      drawBoard(glows);
+      const healed = dt >= 0.14;
+      drawBoard([{
+        c: 0, r: 0, a: glowA,
+        fill: `rgba(78,232,141,${(glowA * 0.22).toFixed(2)})`,
+        stroke: `rgba(148,255,190,${(glowA * 0.92).toFixed(2)})`
+      }]);
 
-      const gz = 0.14 + liftU * 0.16;
       queueCard3D({
-        gx: 0, gy: 0, gz,
-        art: '#2d5248',
-        atk: '3',
-        hp: healed ? '6' : '3',
+        gx, gy, gz: 0.14,
+        art: '#2f524c', atk: '4', hp: healed ? '6' : '3',
         hpCol: healed ? '#2da866' : '#bf373f',
-        flash: flashU,
-        flashCol: '180,255,210',
-        hpPulse
+        flash, flashCol: '180,255,210', hpPulse
       });
 
-      queueHealBurst(0, 0, ht, gz);
-      queuePopup(0, 0, gz + 0.34, '+3', '#7dffae', popP);
-
-      if (ht < 0) phaseTag.textContent = '待回复 (3/6 HP)';
-      else if (ht < 0.46) phaseTag.textContent = '翠金回春波 · 像素十字升腾';
-      else phaseTag.textContent = '回复完成 (6/6 HP)';
-
+      renderHealBurst(gx, gy, dt, '3', '6', '+3');
+      phaseTag.textContent = dt < 0.14 ? '翠金回春波展开' : (dt < 0.68 ? '静止治愈闪光与十字星屑升腾' : '生命恢复落定');
       flushQueue();
       return TOTAL;
     }
 
-    // Mode 2: Targeted heal infusion (0.82s active + 0.72s settle)
+    // 2. Targeted Healing Arc: Target card stays completely grounded (zero hop)
     function renderCastHeal(t) {
-      const TOTAL = 1.65;
-      const ARRIVE_T = 0.34;
-      const ht = t - ARRIVE_T;
+      const TOTAL = 1.48;
+      const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
+      const dx = tx - sx, dy = ty - sy;
+      const aimYaw = Math.atan2(dy, dx) - Math.PI * 0.5;
+      const tHit = 0.34;
 
-      // Caster lift & gentle forward bow
-      let cz = 0.14, cpitch = 0, cFlash = 0;
+      let az = 0.14, ayaw = 0, apitch = 0, aFlash = 0;
       if (t < 0.20) {
         const u = easeOutCubic(t / 0.20);
-        cz = 0.14 + 0.34 * u;
-        cpitch = -0.16 * u;
-        cFlash = u * 0.45;
-      } else if (t < 0.48) {
-        const u = clamp01((t - 0.20) / 0.28);
-        cz = 0.48 * (1 - easeInOutQuad(u)) + 0.14 * easeInOutQuad(u);
-        cpitch = -0.16 * (1 - u);
-        cFlash = (1 - u) * 0.45;
+        az = 0.14 + 0.34 * u; ayaw = aimYaw * u; apitch = -0.10 * u; aFlash = u * 0.45;
+      } else if (t < 0.36) {
+        az = 0.48; ayaw = aimYaw; apitch = -0.10; aFlash = 0.45 * (1 - (t - 0.20) / 0.16);
+      } else if (t < 0.64) {
+        const u = easeInOutQuad((t - 0.36) / 0.28);
+        az = 0.48 * (1 - u) + 0.14 * u; ayaw = aimYaw * (1 - u); apitch = -0.10 * (1 - u);
       }
 
-      // Target response upon arc arrival
-      const liftU = ht >= 0 && ht <= 0.42 ? Math.sin((ht / 0.42) * Math.PI) : 0;
-      const flashU = ht >= 0 && ht <= 0.36 ? Math.sin((ht / 0.36) * Math.PI) : 0;
-      const healed = ht >= 0.04;
-      const hpPulse = ht >= 0.04 && ht <= 0.34 ? Math.sin(((ht - 0.04) / 0.30) * Math.PI) : 0;
-      const popP = ht >= 0.04 ? clamp01((ht - 0.04) / 0.66) : -1;
-
-      const glows = [];
-      if (t < 0.40) {
-        const ca = Math.sin(clamp01(t / 0.40) * Math.PI);
-        glows.push({
-          c: -1, r: -1, a: ca,
-          fill: `rgba(255, 224, 126, ${(ca * 0.18).toFixed(2)})`,
-          stroke: `rgba(255, 238, 168, ${(ca * 0.85).toFixed(2)})`
-        });
-      }
-      if (ht >= 0 && ht < 0.54) {
-        const ga = Math.sin(clamp01(ht / 0.54) * Math.PI);
-        glows.push({
-          c: 1, r: 1, a: ga,
-          fill: `rgba(78, 232, 141, ${(ga * 0.24).toFixed(2)})`,
-          stroke: `rgba(142, 255, 186, ${(ga * 0.92).toFixed(2)})`
-        });
+      const dt = t - tHit;
+      let tFlash = 0, hpPulse = 0, glowA = 0;
+      if (dt >= 0 && dt < 0.68) {
+        const u = dt / 0.68;
+        tFlash = u < 0.24 ? (u / 0.24) * 0.60 : (1 - (u - 0.24) / 0.76) * 0.60;
+        hpPulse = dt >= 0.12 && dt < 0.36 ? Math.sin(((dt - 0.12) / 0.24) * Math.PI) : 0;
+        glowA = Math.sin(u * Math.PI) * 0.92;
       }
 
-      drawBoard(glows);
+      const healed = dt >= 0.12;
+      drawBoard([
+        { c: -1, r: -1, a: t < 0.36 ? 0.45 * (1 - t / 0.36) : 0, fill: 'rgba(255,228,136,0.12)', stroke: 'rgba(255,232,150,0.65)' },
+        { c:  1, r:  1, a: glowA, fill: `rgba(78,232,141,${(glowA * 0.24).toFixed(2)})`, stroke: `rgba(154,255,194,${(glowA * 0.95).toFixed(2)})` }
+      ]);
 
-      // Caster card at (-1, -1) and injured ally at (+1, +1)
-      const cx0 = -1.24, cy0 = -1.38;
-      const tx0 =  1.24, ty0 =  1.38;
-      const tz = 0.14 + liftU * 0.17;
-
+      queueCard3D({ gx: sx, gy: sy, gz: az, pitchX: apitch, yawZ: ayaw, art: '#365866', atk: '2', hp: '5', flash: aFlash, flashCol: '255,244,186' });
       queueCard3D({
-        gx: tx0, gy: ty0, gz: tz,
-        art: '#2f524c',
-        atk: '4',
-        hp: healed ? '6' : '2',
+        gx: tx, gy: ty, gz: 0.14,
+        art: '#2f524c', atk: '4', hp: healed ? '6' : '2',
         hpCol: healed ? '#2da866' : '#bf373f',
-        flash: flashU,
-        flashCol: '180,255,210',
-        hpPulse
-      });
-      queueCard3D({
-        gx: cx0, gy: cy0, gz: cz, pitchX: cpitch, yawZ: -0.62,
-        art: '#365866',
-        atk: '2',
-        hp: '4',
-        flash: cFlash,
-        flashCol: '255,244,186'
+        flash: tFlash, flashCol: '180,255,210', hpPulse
       });
 
-      // Continuous tail-fading to head-bright emerald-gold healing arc (0.00s - 0.52s)
       if (t > 0.04 && t < 0.54) {
-        const headU = clamp01((t - 0.04) / (ARRIVE_T - 0.04));
-        const tailU = t <= ARRIVE_T ? 0 : easeInOutQuad(clamp01((t - ARRIVE_T) / 0.20));
-        const arcAlpha = t <= ARRIVE_T ? 1 : (1 - tailU);
-
+        const headU = clamp01((t - 0.04) / (tHit - 0.04));
+        const tailU = t <= tHit ? 0 : easeInOutQuad(clamp01((t - tHit) / 0.20));
         if (headU > tailU + 0.02) {
-          const SEG = 18;
+          const SEG = 16;
           const arcPt = (u) => {
-            const x = cx0 + (tx0 - cx0) * u + Math.sin(u * Math.PI) * -0.34;
-            const y = cy0 + (ty0 - cy0) * u + Math.sin(u * Math.PI) * 0.26;
+            const x = sx + (tx - sx) * u - Math.sin(u * Math.PI) * 0.36;
+            const y = sy + (ty - sy) * u;
             const z = 0.34 + Math.sin(u * Math.PI) * 0.96;
             return project(x, y, z);
           };
-
-          pushDraw(project((cx0 + tx0) * 0.5, (cy0 + ty0) * 0.5, 0.8).vz - 0.4, () => {
-            ctx.save();
+          pushDraw(project((sx+tx)*0.5, (sy+ty)*0.5, 0.8).vz - 0.5, () => {
             ctx.lineCap = 'round';
             for (let i = 0; i < SEG; i++) {
               const u0 = tailU + (headU - tailU) * (i / SEG);
               const u1 = tailU + (headU - tailU) * ((i + 1) / SEG);
-              const gradU = (i + 0.5) / SEG; // tail-fading to head-bright gradient
-              const segA = (0.10 + 0.82 * Math.pow(gradU, 1.35)) * arcAlpha;
+              const gu = (i + 0.5) / SEG;
               const p0 = arcPt(u0), p1 = arcPt(u1);
-
-              ctx.strokeStyle = `rgba(78, 232, 141, ${(segA * 0.78).toFixed(2)})`;
-              ctx.lineWidth = 4 + 7 * gradU;
+              ctx.strokeStyle = `rgba(78,232,141,${(0.10 + 0.78 * gu).toFixed(2)})`;
+              ctx.lineWidth = 3 + 6 * gu;
               ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-
-              ctx.strokeStyle = `rgba(255, 246, 184, ${(segA * 0.95).toFixed(2)})`;
-              ctx.lineWidth = 1.2 + 2.4 * gradU;
-              ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+              ctx.strokeStyle = `rgba(255,246,184,${(0.16 + 0.80 * gu).toFixed(2)})`;
+              ctx.lineWidth = 1.2 + 2.2 * gu;
+              ctx.stroke();
             }
-            const pHead = arcPt(headU);
-            drawPixelCross(pHead.x, pHead.y, 3.5, '#fff8c8', arcAlpha);
-            ctx.restore();
           });
         }
       }
 
-      queueHealBurst(tx0, ty0, ht, tz);
-      queuePopup(tx0, ty0, tz + 0.36, '+4', '#7dffae', popP);
+      if (dt >= 0 && dt < 0.36) {
+        const bu = dt / 0.36, ba = Math.sin(bu * Math.PI);
+        const pB = project(tx, ty, 0.14), pT = project(tx, ty, 1.85);
+        pushDraw(pB.vz - 1.2, () => {
+          ctx.lineCap = 'butt';
+          ctx.strokeStyle = `rgba(92,242,155,${(ba * 0.26).toFixed(2)})`; ctx.lineWidth = 34 * ba;
+          ctx.beginPath(); ctx.moveTo(pB.x, pB.y); ctx.lineTo(pT.x, pT.y); ctx.stroke();
+          ctx.strokeStyle = `rgba(255,248,196,${(ba * 0.42).toFixed(2)})`; ctx.lineWidth = 12 * ba;
+          ctx.stroke();
+        });
+      }
 
-      if (t < ARRIVE_T) phaseTag.textContent = '翠金治疗光弧灌注';
-      else if (ht < 0.48) phaseTag.textContent = '圣光落幕 · 翠金回春波';
-      else phaseTag.textContent = '治疗完成 (+4 HP)';
-
+      renderHealBurst(tx, ty, dt, '2', '6', '+4');
+      phaseTag.textContent = t < tHit ? '翠金治疗光弧灌注' : (dt < 0.68 ? '圣光幕落与原地回春星屑' : '治疗落定');
       flushQueue();
       return TOTAL;
     }
@@ -497,8 +395,8 @@
       document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
       const notes = {
-        self: '自身直接回复（0.68s）：翠金地面八角回春波 + 卡牌轻浮闪翠白 + 14 颗像素十字星屑升腾 + 血量角标刷新跳字',
-        cast: '指向治疗灌注（0.82s）：尾淡头浓翠金治疗光弧灌注目标格 → 柔和圣光幕落 + 翠金回春波与像素十字升腾'
+        self: '自身直接回复：目标卡牌原地静止不跳动，翠金地面八角回春波 + 治愈光膜 + 十字星屑升腾 +3',
+        cast: '指向治疗灌注：尾淡头浓连续渐变翠金光弧灌注目标格 → 目标原地静止回春波与星屑升腾 +4'
       };
       hudTag.textContent = notes[mode] || notes.self;
     }
@@ -511,7 +409,7 @@
       ctx.clearRect(0, 0, W, H);
       const total = mode === 'cast' ? renderCastHeal(simTime) : renderSelfHeal(simTime);
       if (host.autoLoop && simTime > total) simTime = 0;
-      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
+      camTag.textContent = cam.hudText ? cam.hudText(host.timeScale, host.gravity) : `t=${simTime.toFixed(2)}s · g=${host.gravity}`;
       requestAnimationFrame(render);
     }
 
