@@ -7,34 +7,45 @@
   <script src="stage_runtime.js"></script>
   <script src="vfx_modules.js"></script>
   <style>
+    body.pw-embed .pw-wrap {
+      display: flex; flex-direction: column; height: 100%; gap: 0;
+    }
     .composer-rack {
-      display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-      background: #1a222b; border: 1px solid #2e3b49; border-radius: 7px;
-      padding: 5px 8px; font-size: 11.5px;
+      flex-shrink: 0;
+      display: flex; flex-direction: column; gap: 5px;
+      background: #161e27; border: 1px solid #2e3b49; border-radius: 7px;
+      padding: 6px 8px; font-size: 11.5px; z-index: 10;
     }
     body.pw-embed .composer-rack {
-      position: absolute; top: 8px; left: 8px; right: 8px; z-index: 10;
-      background: rgba(17, 23, 30, 0.88); backdrop-filter: blur(4px);
+      position: static; border-radius: 0; border-left: 0; border-right: 0; border-top: 0;
+      background: #141b23;
     }
-    body.pw-embed .pw-hud-tl { top: 52px; }
-    body.pw-embed .pw-hud-tr { top: 52px; }
+    .rack-row {
+      display: flex; align-items: center; gap: 5px; flex-wrap: wrap;
+    }
     .track-pill {
-      display: flex; align-items: center; gap: 4px;
-      background: #121820; border: 1px solid #303f50; border-radius: 5px;
+      display: flex; align-items: center; gap: 4px; flex: 1 1 135px; min-width: 120px;
+      background: #0f151c; border: 1px solid #2f3e4f; border-radius: 5px;
       padding: 2px 6px; color: #9db2c7;
     }
-    .track-pill span { font-weight: 700; color: #f4dc96; font-size: 11px; }
+    .track-pill span { font-weight: 700; color: #f4dc96; font-size: 11px; white-space: nowrap; }
     .track-pill select {
-      background: transparent; color: #eef3f8; border: 0; outline: none;
-      font-size: 11.5px; cursor: pointer; max-width: 162px;
+      width: 100%; min-width: 0; background: transparent; color: #eef3f8;
+      border: 0; outline: none; font-size: 11.5px; cursor: pointer;
     }
     .track-pill select option { background: #182028; color: #eef3f8; }
-    .preset-row { display: flex; gap: 4px; margin-left: auto; }
+    .preset-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .preset-lbl { font-size: 11px; color: #879bb0; margin-right: 2px; }
     .preset-btn {
-      background: #25313e; color: #dce6f0; border: 1px solid #3a4b5e;
-      border-radius: 4px; padding: 2px 7px; font-size: 11px; cursor: pointer;
+      background: #232f3c; color: #dce6f0; border: 1px solid #394b5e;
+      border-radius: 4px; padding: 2px 7px; font-size: 11px; cursor: pointer; white-space: nowrap;
     }
-    .preset-btn:hover { border-color: #d4a64a; color: #fff; }
+    .preset-btn:hover { border-color: #d4a64a; color: #fff; background: #2c3a49; }
+    body.pw-embed .pw-stage {
+      flex: 1; min-height: 0; height: auto;
+    }
+    body.pw-embed .pw-hud-tl { top: 8px; }
+    body.pw-embed .pw-hud-tr { top: 8px; }
   </style>
 </head>
 <body>
@@ -49,20 +60,24 @@
       </div>
     </div>
 
-    <div class="pw-stage">
-      <div class="composer-rack">
+    <div class="composer-rack">
+      <div class="rack-row">
         <label class="track-pill"><span>1·起手</span><select id="sel-delivery"></select></label>
         <label class="track-pill"><span>2·命中</span><select id="sel-impact"></select></label>
         <label class="track-pill"><span>3·受击</span><select id="sel-reaction"></select></label>
         <label class="track-pill"><span>4·终局</span><select id="sel-outcome"></select></label>
-        <div class="preset-row">
-          <button class="preset-btn" data-preset="fireball_shatter">🔥 火球+360°抛翻+6片崩碎</button>
-          <button class="preset-btn" data-preset="pierce_shatter">🗡️ 穿刺+双格+后排崩碎</button>
-          <button class="preset-btn" data-preset="heavy_lifesteal">🩸 重击+吸血回流</button>
-          <button class="preset-btn" data-preset="heal_cast">💚 治疗光弧+回春星屑</button>
-        </div>
       </div>
+      <div class="preset-row">
+        <span class="preset-lbl">快捷预设：</span>
+        <button class="preset-btn" data-preset="fireball_shatter">🔥 火球+360°抛翻+6片崩碎</button>
+        <button class="preset-btn" data-preset="pierce_shatter">🗡️ 穿刺+双格+后排崩碎</button>
+        <button class="preset-btn" data-preset="heavy_lifesteal">🩸 重击+吸血回流</button>
+        <button class="preset-btn" data-preset="heal_cast">💚 治疗光弧+回春星屑</button>
+        <button class="preset-btn" data-preset="reborn_demo">💠 轻击+崩碎全息复生</button>
+      </div>
+    </div>
 
+    <div class="pw-stage">
       <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
       <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
       <div id="phase-tag" class="pw-hud pw-hud-tr">MODULAR</div>
@@ -106,12 +121,11 @@
     });
 
     const cam = PasswatchStage.createOrbitCamera(canvas, {
-      yaw: -0.34, pitch: 0.66, dist: 6.7, targetZ: 0.24, fovScale: 1.38, centerY: 0.58,
+      yaw: -0.34, pitch: 0.66, dist: 6.7, targetZ: 0.24, fovScale: 1.38, centerY: 0.56,
       onClick: () => { simTime = 0; }
     });
     host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
 
-    // Load initial preset from URL hash params if provided
     const PRESETS = {
       fireball_shatter: { d: 'fireball_lob', i: 'fire_blast', r: 'upward_flip', o: 'shatter_6' },
       pierce_shatter:   { d: 'pierce_dash',  i: 'hit_medium', r: 'recoil',      o: 'shatter_6' },
@@ -311,7 +325,6 @@
       }
     }
 
-    // Outcome Track helper: Physical 6-piece or 10-piece metallic-bevel shatter inheriting (gx, gy, gz)
     const shards6 = [
       { ox: -0.22, oy: -0.26, vx: -1.35, vy: -1.45, vz: 3.6, rx: 4.5, ry: -3.2, col: '#3a546b' },
       { ox:  0.22, oy: -0.26, vx:  1.45, vy: -1.30, vz: 4.1, rx: -3.8, ry: 4.1, col: '#486882' },
@@ -338,7 +351,6 @@
         const py = gy + s.oy + s.vy * effT;
         let pz = gz + s.vz * effT - 0.5 * g * effT * effT;
         if (pz < 0.04) {
-          // Single elastic ground bounce (e = 0.38)
           const tLand = (s.vz + Math.sqrt(s.vz * s.vz + 2 * g * Math.max(0, gz - 0.04))) / g;
           const bt = Math.max(0, effT - tLand);
           const vBounce = Math.sqrt(s.vz * s.vz + 2 * g * Math.max(0, gz - 0.04)) * 0.38;
@@ -395,7 +407,7 @@
 
     function updateHud() {
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
-      hudTag.textContent = `当前组合：${M.DELIVERY_DEFS[selD.value].label.split('·')[1].trim()} → ${M.IMPACT_DEFS[selI.value].label.split('·')[1].trim()} → ${M.REACTION_DEFS[selR.value].label.split('·')[1].trim()} → ${M.OUTCOME_DEFS[selO.value].label.split('·')[1].trim()}`;
+      hudTag.textContent = `${M.DELIVERY_DEFS[selD.value].label.split('·')[1].trim()} → ${M.IMPACT_DEFS[selI.value].label.split('·')[1].trim()} → ${M.REACTION_DEFS[selR.value].label.split('·')[1].trim()} → ${M.OUTCOME_DEFS[selO.value].label.split('·')[1].trim()}`;
     }
 
     function render(now) {
@@ -410,17 +422,14 @@
       const isPierce = dId === 'pierce_dash';
       const sx = 0, sy = -1.38, tx = 0, ty = 1.38;
 
-      // 1. Evaluate Delivery track
       const del = M.evalDelivery(dId, simTime, { sx, sy, tx, ty, g });
       const hitDt = simTime - del.tHit;
 
-      // 2. Evaluate Reaction track (receives impact vector + scaled intensity from Delivery/Impact)
       const intensity = (dId === 'melee_heavy' || iId === 'hit_heavy' || iId === 'fire_blast')
         ? 1.30
         : (dId === 'melee_light' ? 0.72 : 1.0);
       const rea = M.evalReaction(rId, hitDt, { tx, ty, dirX: del.dirX, dirY: del.dirY, g, intensity });
 
-      // 3. Camera shake from Impact + Reaction
       const impDef = M.IMPACT_DEFS[iId];
       let shake = rea.shake;
       if (hitDt >= 0 && hitDt < 0.24 && impDef.shake) {
@@ -429,7 +438,6 @@
       cam.state.shakeX = shake * Math.sin(simTime * 160);
       cam.state.shakeY = shake * Math.cos(simTime * 180);
 
-      // Board glows
       const glows = [];
       if (hitDt >= 0 && hitDt < 0.65 && iId !== 'none') {
         const ga = 1 - hitDt / 0.65;
@@ -442,7 +450,6 @@
       }
       drawBoard(glows);
 
-      // Front-row decoy when testing pierce_dash
       if (isPierce) {
         const frontLaunch = PasswatchStage.evalUpwardLaunch(del.frontFlipDt, {
           mode: 'pierce_flip', g, baseX: 0, baseY: 0, baseZ: 0.14, peakZ: 1.85, flipSign: -1
@@ -455,7 +462,6 @@
         });
       }
 
-      // Attacker card (if delivery has a caster/attacker)
       if (dId !== 'none') {
         queueCard3D({
           gx: del.ax, gy: del.ay, gz: del.az,
@@ -466,7 +472,6 @@
         });
       }
 
-      // Delivery visuals: projectile / beam / healArc
       if (del.projectile && del.projectile.kind === 'fireball') {
         const pr = del.projectile;
         for (const tr of pr.trail) {
@@ -528,7 +533,6 @@
         });
       }
 
-      // 4. Target card & Outcome handoff
       const isShatter = oId === 'shatter_6' || oId === 'shatter_10';
       const isReborn = oId === 'reborn';
       const outcomeActive = rea.readyForOutcome && oId !== 'none';
@@ -551,7 +555,6 @@
         }
       }
 
-      // Secondary landing dust ring on tile clack (R_Recoil & R_BounceSlide)
       if (rea.landP >= 0 && showTargetCard) {
         const la = 1 - rea.landP, lr = 0.34 + easeOutCubic(rea.landP) * 0.56;
         const lPts = Array.from({ length: 12 }, (_, k) => {
@@ -579,7 +582,6 @@
         renderFreezeDome(rea.gx, rea.gy, rea.gz, outDt);
       }
 
-      // Lifesteal return arcs from target back to attacker
       if (outcomeActive && oId === 'lifesteal' && outDt < 0.56) {
         const lu = outDt / 0.56;
         for (let i = 0; i < 7; i++) {
@@ -598,7 +600,6 @@
         if (lu > 0.72) queuePopup(sx, sy, 0.52, '+3', '#7dffae', clamp01((lu - 0.72) / 0.28));
       }
 
-      // 5. Impact visuals (Shockwave / Fire blast / Shield block / Heal burst)
       if (hitDt >= 0 && hitDt < 0.62 && iId !== 'none') {
         const iu = hitDt / 0.62, ia = 1 - iu;
         const isHeal = iId === 'heal_burst';
