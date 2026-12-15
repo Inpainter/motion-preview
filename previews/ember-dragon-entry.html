@@ -211,6 +211,7 @@
       state.yaw += dx * 0.009;
       state.pitch = clamp(state.pitch + dy * 0.008, 0.14, 1.42);
       reportToParent();
+      opts.onChange?.();
     });
     canvas.addEventListener('pointerup', (e) => {
       if (dragging) {
@@ -228,6 +229,7 @@
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       state.dist = clamp(state.dist * (e.deltaY > 0 ? 1.07 : 0.93), 3.6, 12.5);
+      opts.onChange?.();
     }, { passive: false });
 
     update();
@@ -278,11 +280,14 @@
     const phaseTag = document.getElementById('phase-tag');
     const camTag = document.getElementById('cam-tag');
 
-    let simTime = 0, lastNow = performance.now();
+    const TOTAL = 1.82;
+    let simTime = 0, lastNow = null, pending = 0, playing = true;
+    let phaseLabel = '';
     const host = { autoLoop:false, timeScale:1, gravity:9.8 };
     const cam = PasswatchStage.createOrbitCamera(canvas, {
       yaw: -0.34, pitch: 0.66, dist: 6.7, targetZ: 0.24, fovScale: 1.40, centerY: 0.56,
-      onClick: () => { simTime = 0; }
+      onClick: replay,
+      onChange: schedule
     });
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -508,7 +513,6 @@
       const T_SEAL = 0.34;
       const T_SLAM = 0.62;
       const T_STOP = 0.71;
-      const TOTAL = 1.82;
 
       const slamDt = t - T_SLAM;
 
@@ -670,11 +674,10 @@
         }
       }
 
-      if (t < T_SEAL) phaseTag.textContent = '八角龙纹法阵与通天光柱';
-      else if (t < T_SLAM) phaseTag.textContent = '高空俯冲';
-      else if (t < T_STOP) phaseTag.textContent = '砸地 · 短慢动作';
-      else if (slamDt < 0.36) phaseTag.textContent = '龙翼光纹展开与二次磕地';
-      else phaseTag.textContent = '熔岩古龙 · 落定';
+      const label = t < T_SEAL ? '八角龙纹法阵与通天光柱'
+        : t < T_SLAM ? '高空俯冲' : t < T_STOP ? '砸地 · 短慢动作'
+        : slamDt < 0.36 ? '龙翼光纹展开与二次磕地' : '熔岩古龙 · 落定';
+      if (phaseLabel !== label) { phaseLabel = label; phaseTag.textContent = label; }
 
       flushQueue();
       return TOTAL;
@@ -686,22 +689,42 @@
       hudTag.textContent = '法阵亮起 → 古龙俯冲 → 砸地 → 龙翼展开 → 落定';
     }
 
-    function render(now) {
-      const dt = Math.min(0.05, (now - lastNow) / 1000);
-      lastNow = now;
-      simTime += dt * host.timeScale;
-      cam.update();
-      ctx.clearRect(0, 0, W, H);
-      const total = renderLegendaryDragon(simTime);
-      if (host.autoLoop && simTime > total) simTime = 0;
-      if (!host.autoLoop && simTime > total) simTime = total;
-      requestAnimationFrame(render);
+    function schedule() {
+      if (!pending) pending = requestAnimationFrame(render);
     }
 
-    document.getElementById('btn-play').addEventListener('click', () => { simTime = 0; lastNow = performance.now(); });
-    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateUI(); });
+    function replay() {
+      simTime = 0;
+      lastNow = null;
+      playing = true;
+      schedule();
+    }
+
+    function render(now) {
+      pending = 0;
+      if (playing) {
+        const dt = lastNow === null ? 0 : Math.min(0.05, Math.max(0, (now - lastNow) / 1000));
+        lastNow = now;
+        simTime = Math.min(TOTAL, simTime + dt * host.timeScale);
+      }
+      cam.update();
+      ctx.clearRect(0, 0, W, H);
+      renderLegendaryDragon(simTime);
+      if (playing && simTime >= TOTAL) {
+        if (host.autoLoop) simTime = 0;
+        else { playing = false; lastNow = null; }
+      }
+      if (playing) schedule();
+    }
+
+    document.getElementById('btn-play').addEventListener('click', replay);
+    document.getElementById('btn-loop').addEventListener('click', () => {
+      host.autoLoop = !host.autoLoop;
+      updateUI();
+      if (host.autoLoop && !playing) replay();
+    });
     updateUI();
-    requestAnimationFrame(render);
+    schedule();
   </script>
 </body>
 </html>
