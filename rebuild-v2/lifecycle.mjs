@@ -1,3 +1,4 @@
+import { resolveExit } from './framework.mjs';
 // Passwatch Motion V2. Presentation accepts authoritative game events; it never computes outcomes.
 export const CATALOG = Object.freeze({
   hand: ['draw', 'insert', 'reorder', 'activate', 'discard', 'burn'],
@@ -31,13 +32,15 @@ export function attack({id,actor,at,kind,flight=200}) {
   const release=p.anticipation+p.drive,hit=release+(kind==='ranged'?flight:0),end=hit+p.recover;
   return segment(id,'action.'+kind,actor,at,end,{windup:0,release,hit,recovered:end});
 }
-export function response({id,at,outcome}) {
+export function response({id,at,outcome,unit,exitEvent}) {
   if(!['defeated','blocked','survived'].includes(outcome))throw RangeError('Unsupported first-slice outcome');
   const window=outcome==='defeated'?95:outcome==='blocked'?140:230;
   const impact=segment(id+'.impact','response.'+outcome,outcome,at,window,{contact:0,handoff:window});
   if(outcome!=='defeated')return [impact];
   const exit=segment(id+'.exit','exit.defeat','recover-current-pose',impact.end,440,{begin:0,remove:440});
-  return [impact,exit];
+  const event=exitEvent??{reason:'defeat'};
+  if(event.reason!=='defeat') throw new RangeError('Lethal handoff requires a defeat event');
+  return [impact,{...exit,selection:resolveExit(event,unit)}];
 }
 // Fixture for QA; production should map confirmed game-event sequences to these segments.
 export function example({deployAt=0,strikeAt=1800,defenderOutcome,attacker='guard',defender='scout',attackKind='melee'}) {

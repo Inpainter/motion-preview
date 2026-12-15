@@ -1,3 +1,5 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
 import * as api from './lifecycle.mjs';
 (api=>{
 const a=(x,m)=>{if(!x)throw Error(m)};
@@ -17,3 +19,12 @@ a(!f.some(s=>s.id==='defender.exit'),'survivor remains on board');
 a(x.every(s=>s.cues.every(c=>c.at>=s.start&&c.at<=s.end)),'cues all in range');
 })(api);
 console.log('PASS motion V2 lifecycle slice');
+
+test('lethal handoff uses configurable selection; blocked hit never schedules an exit',()=>{
+  const args={id:'u',at:10,outcome:'defeated',unit:{tier:'common',exit:{fixedPreset:'veil'}},exitEvent:{reason:'defeat',impact:'heavy'}};
+  const [hit,exit]=api.response(args);
+  assert.equal(exit.start,hit.end);
+  assert.equal(exit.selection.preset,'veil');
+  assert.equal(api.response({...args,outcome:'blocked'}).length,1);
+  assert.throws(()=>api.response({...args,exitEvent:{reason:'banish'}}),RangeError);
+});
