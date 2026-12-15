@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Passwatch · 抛飞翻转与模块化崩碎 3D 预览</title>
+  <title>Passwatch · 下方冲力抛翻 3D 预览</title>
   <script src="stage_runtime.js"></script>
 </head>
 <body>
   <div class="pw-wrap">
     <div class="pw-bar">
       <div class="pw-grp">
-        <button data-mode="eruption" class="mode-btn">地爆直抛 360° 落地</button>
-        <button data-mode="shockwave" class="mode-btn">侧向冲击波抛翻</button>
-        <button data-mode="shatter" class="mode-btn">抛翻砸地崩碎（模块化缝合）</button>
+        <button data-mode="eruption" class="mode-btn">💥 地爆直抛 360°</button>
+        <button data-mode="shockwave" class="mode-btn">🌊 冲击波斜抛</button>
+        <button data-mode="shatter" class="mode-btn">💀 抛翻 + 砸地崩碎</button>
       </div>
       <div class="pw-grp">
         <button id="btn-play">▶ 重播</button>
@@ -21,9 +21,9 @@
     </div>
 
     <div class="pw-stage">
-      <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
       <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
-      <div id="phase-tag" class="pw-hud pw-hud-tr">READY</div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">LAUNCH</div>
       <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
     </div>
   </div>
@@ -38,338 +38,188 @@
 
     let simTime = 0, lastNow = performance.now();
     const host = PasswatchStage.createHostBridge({
-      onTune: () => updateUI(),
+      onTune: () => updateButtons(),
       onReplay: () => { simTime = 0; },
       onCam: (preset) => cam.setPreset(preset)
     });
 
     let mode = host.params.mode || 'eruption';
     const cam = PasswatchStage.createOrbitCamera(canvas, {
-      yaw: -0.36, pitch: 0.62, dist: 6.4, targetZ: 0.34, fovScale: 1.42, centerY: 0.58,
+      yaw: -0.28, pitch: 0.56, dist: 5.8, targetZ: 0.65, fovScale: 1.42, centerY: 0.60,
       onClick: () => { simTime = 0; }
     });
-    host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
+
+    const dust = Array.from({ length: 18 }, (_, i) => ({ a: (i / 18) * Math.PI * 2 + (i % 3) * 0.12, spd: 0.65 + (i % 5) * 0.22, vz: 0.4 + (i % 4) * 0.28, sz: (i % 3 === 0) ? 3.5 : 2.5 }));
+    const shards = [
+      { vx: -1.4, vy: -0.8, vz0: 5.2, w: 0.34, h: 0.36, c: '#c79b44' },
+      { vx:  1.3, vy: -0.9, vz0: 5.8, w: 0.30, h: 0.34, c: '#334d63' },
+      { vx: -1.6, vy:  0.7, vz0: 4.6, w: 0.32, h: 0.30, c: '#334d63' },
+      { vx:  1.5, vy:  0.8, vz0: 6.2, w: 0.36, h: 0.32, c: '#c79b44' },
+      { vx: -0.4, vy:  1.5, vz0: 6.5, w: 0.28, h: 0.30, c: '#8c692b' },
+      { vx:  0.5, vy: -1.4, vz0: 5.0, w: 0.28, h: 0.28, c: '#4b6882' },
+    ];
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
     function clamp01(x) { return clamp(x, 0, 1); }
     function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
-    function project(x, y, z) { return cam.project(x, y, z); }
-
+    function project(gx, gy, gz = 0) { return cam.project(gx, gy, gz); }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
     function drawPoly(pts, fill, stroke, lw = 1) {
       ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const px = Math.round(pts[i].x), py = Math.round(pts[i].y);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
       ctx.closePath();
       if (fill) { ctx.fillStyle = fill; ctx.fill(); }
       if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
     }
-    function pxRect(x, y, w, h, color) {
-      ctx.fillStyle = color;
-      ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
-    }
-    function shadeHex(hex, factor) {
-      const n = parseInt(hex.slice(1), 16);
-      return `rgb(${clamp(Math.round(((n >> 16) & 255) * factor), 0, 255)},${clamp(Math.round(((n >> 8) & 255) * factor), 0, 255)},${clamp(Math.round((n & 255) * factor), 0, 255)})`;
-    }
 
-    let drawQueue = [];
-    function pushDraw(depth, fn) { drawQueue.push({ depth, fn }); }
-    function flushQueue() {
-      drawQueue.sort((a, b) => b.depth - a.depth);
-      for (const it of drawQueue) it.fn();
-      drawQueue = [];
-    }
-
-    function drawBoard(blastGlow = 0) {
-      const grad = ctx.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, '#1e2730'); grad.addColorStop(1, '#2f3d37');
-      ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
-
-      const bx = 2.05, by = 2.25, bz0 = -0.22, bz1 = -0.02;
-      const top = [project(-bx,-by,bz1), project(bx,-by,bz1), project(bx,by,bz1), project(-bx,by,bz1)];
-      const bot = [project(-bx,-by,bz0), project(bx,-by,bz0), project(bx,by,bz0), project(-bx,by,bz0)];
-      const walls = [
-        { pts: [bot[0], bot[1], top[1], top[0]], col: '#8d836b' },
-        { pts: [bot[1], bot[2], top[2], top[1]], col: '#786f5a' },
-        { pts: [bot[2], bot[3], top[3], top[2]], col: '#69614e' },
-        { pts: [bot[3], bot[0], top[0], top[3]], col: '#9a9076' },
-      ];
-      walls.sort((a, b) => (b.pts[0].vz + b.pts[1].vz) - (a.pts[0].vz + a.pts[1].vz));
-      for (const w of walls) drawPoly(w.pts, w.col, '#544e3f', 1);
-      drawPoly(top, '#beb498', '#8d836b', 1.2);
-
+    function drawBoard() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#202b32'); bg.addColorStop(1, '#364a3e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      drawPoly([project(-2.5,-2.3,-0.08), project(2.5,-2.3,-0.08), project(2.5,2.3,-0.08), project(-2.5,2.3,-0.08)], '#c6bc9f', '#8e846c');
       const tiles = [];
-      for (let r = -1; r <= 1; r++) {
-        for (let c = -1; c <= 1; c++) {
-          const cx = c * 1.24, cy = r * 1.38;
-          tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz });
-        }
-      }
+      for (let r = -1; r <= 1; r++) for (let c = -1; c <= 1; c++) { const cx = c * 1.18, cy = r * 1.32; tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz }); }
       tiles.sort((a, b) => b.vz - a.vz);
       for (const tl of tiles) {
-        const hw = 0.57, hh = 0.64;
-        const q = [
-          project(tl.cx - hw, tl.cy - hh, 0),
-          project(tl.cx + hw, tl.cy - hh, 0),
-          project(tl.cx + hw, tl.cy + hh, 0),
-          project(tl.cx - hw, tl.cy + hh, 0)
-        ];
-        drawPoly(q, (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652', '#263038', 1);
-        if (tl.c === 0 && tl.r === 0 && blastGlow > 0.01) {
-          drawPoly(q, `rgba(255,152,64,${(blastGlow * 0.28).toFixed(2)})`, `rgba(255,212,112,${blastGlow.toFixed(2)})`, 1.6);
-        }
+        const hw = 0.55, hh = 0.62;
+        drawPoly([project(tl.cx-hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy+hh,0), project(tl.cx-hw,tl.cy+hh,0)], (tl.r + tl.c) % 2 === 0 ? '#3f4c58' : '#3a4652', '#29323b');
       }
     }
 
-    function queueCard3D(opts) {
-      const {
-        gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
-        art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94',
-        atk = '4', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
-        flash = 0, flashCol = '255,244,210'
-      } = opts;
-      const hw = 0.45, hh = 0.55, ht = 0.068;
-      const cx = Math.cos(pitchX), sx = Math.sin(pitchX);
-      const cy = Math.cos(rollY), sy = Math.sin(rollY);
-      const cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+    function drawFlippableCard3D(opts) {
+      const { gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0, art = '#334d63', atk = '3', hp = '5', flash = 0 } = opts;
+      const hw = 0.46, hh = 0.56, ht = 0.068;
+      const cx = Math.cos(pitchX), sx = Math.sin(pitchX), cy = Math.cos(rollY), sy = Math.sin(rollY), cz = Math.cos(yawZ), sz = Math.sin(yawZ);
       const rot = (lx, ly, lz) => {
         const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
         const x2 = lx * cy + z1 * sy, z2 = -lx * sy + z1 * cy;
         return { x: x2 * cz - y1 * sz, y: x2 * sz + y1 * cz, z: z2 };
       };
-      const wpt = (lx, ly, lz) => {
-        const r = rot(lx, ly, lz);
-        return { x: gx + r.x, y: gy + r.y, z: Math.max(0.01, gz + r.z) };
-      };
-      const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
+      const wpt = (lx, ly, lz) => { const r = rot(lx, ly, lz); return { x: gx + r.x, y: gy + r.y, z: Math.max(0.02, gz + r.z) }; };
+      const pt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
 
-      const shA = clamp01(0.46 - (gz - 0.14) * 0.15);
-      const shS = Math.max(0.55, 1.0 - Math.max(0, gz - 0.14) * 0.14);
-      pushDraw(project(gx, gy, 0.01).vz + 10, () => {
-        drawPoly([
-          project(gx - hw * shS, gy - hh * shS, 0.01),
-          project(gx + hw * shS, gy - hh * shS, 0.01),
-          project(gx + hw * shS, gy + hh * shS, 0.01),
-          project(gx - hw * shS, gy + hh * shS, 0.01)
-        ], `rgba(8,12,18,${shA.toFixed(2)})`, null);
-      });
+      const shAlpha = clamp01(0.44 - (gz - 0.14) * 0.14), shScale = Math.max(0.55, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      drawPoly([project(gx-hw*shScale,gy-hh*shScale,0.02), project(gx+hw*shScale,gy-hh*shScale,0.02), project(gx+hw*shScale,gy+hh*shScale,0.02), project(gx-hw*shScale,gy+hh*shScale,0.02)], `rgba(10,14,20,${shAlpha.toFixed(2)})`, null);
 
-      const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
-      const faceDefs = [
-        { name: 'sideB', n: [0, -1, 0], verts: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#9c732e' },
-        { name: 'sideT', n: [0,  1, 0], verts: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#9c732e' },
-        { name: 'sideR', n: [1,  0, 0], verts: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#9c732e' },
-        { name: 'sideL', n: [-1, 0, 0], verts: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#9c732e' },
-        { name: 'back',  n: [0,  0,-1], verts: [[-hw,hh,-ht],[hw,hh,-ht],[hw,-hh,-ht],[-hw,-hh,-ht]], col: '#9e7833' },
-        { name: 'front', n: [0,  0, 1], verts: [[-hw,-hh,ht],[hw,-hh,ht],[hw,hh,ht],[-hw,hh,ht]], col: frameCol },
+      const faces = [
+        { name: 'sideB', n: [0,-1,0], v: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#7c5a26' },
+        { name: 'sideT', n: [0, 1,0], v: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#5b411b' },
+        { name: 'sideR', n: [1, 0,0], v: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#694b1f' },
+        { name: 'sideL', n: [-1,0,0], v: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#8d682d' },
+        { name: 'back',  n: [0, 0,-1], v: [[-hw,hh,-ht],[hw,hh,-ht],[hw,-hh,-ht],[-hw,-hh,-ht]], col: '#9e7833' },
+        { name: 'front', n: [0, 0, 1], v: [[-hw,-hh,ht],[hw,-hh,ht],[hw,hh,ht],[-hw,hh,ht]], col: '#c79b44' },
       ];
-      for (const fd of faceDefs) {
-        const wn = rot(fd.n[0], fd.n[1], fd.n[2]);
-        const ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
-        const mc = {
-          x: (ws[0].x + ws[1].x + ws[2].x + ws[3].x) * 0.25,
-          y: (ws[0].y + ws[1].y + ws[2].y + ws[3].y) * 0.25,
-          z: (ws[0].z + ws[1].z + ws[2].z + ws[3].z) * 0.25
-        };
+      const visible = [];
+      for (const f of faces) {
+        const wn = rot(f.n[0], f.n[1], f.n[2]), ws = f.v.map(q => wpt(q[0], q[1], q[2]));
+        const mc = { x:(ws[0].x+ws[1].x+ws[2].x+ws[3].x)*0.25, y:(ws[0].y+ws[1].y+ws[2].y+ws[3].y)*0.25, z:(ws[0].z+ws[1].z+ws[2].z+ws[3].z)*0.25 };
         const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
-        const dot = wn.x * toCam.x + wn.y * toCam.y + wn.z * toCam.z;
+        const dot = wn.x*toCam.x + wn.y*toCam.y + wn.z*toCam.z;
         if (dot <= 0) continue;
-        const facing = dot / (Math.hypot(toCam.x, toCam.y, toCam.z) || 1);
         const pts = ws.map(w => project(w.x, w.y, w.z));
-        const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
-        const ndl = clamp(0.62 + 0.45 * (wn.x * lightDir.x + wn.y * lightDir.y + wn.z * lightDir.z), 0.48, 1.15);
+        visible.push({ f, pts, dot: dot / (Math.hypot(toCam.x, toCam.y, toCam.z) || 1), vz: (pts[0].vz+pts[1].vz+pts[2].vz+pts[3].vz)*0.25 });
+      }
+      visible.sort((a, b) => b.vz - a.vz);
 
-        pushDraw(depth, () => {
-          if (fd.name === 'front') {
-            drawPoly(pts, shadeHex(frameCol, ndl), rimCol, 1.6);
-            drawPoly([
-              ppt(-hw*0.80, -hh*0.82, ht+0.008),
-              ppt( hw*0.80, -hh*0.82, ht+0.008),
-              ppt( hw*0.80,  hh*0.82, ht+0.008),
-              ppt(-hw*0.80,  hh*0.82, ht+0.008)
-            ], art, '#5c431d', 1);
-            if (atk !== '' && facing > 0.24) {
-              const bl = ppt(-hw*0.67, -hh*0.67, ht+0.02);
-              const br = ppt( hw*0.67, -hh*0.67, ht+0.02);
-              pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
-              pxRect(br.x - 7, br.y - 7, 14, 14, hpCol);
-              ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-              ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
-              ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
-            }
-            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.85).toFixed(2)})`, null);
-          } else if (fd.name === 'back') {
-            drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.3);
-            drawPoly([
-              ppt(-hw*0.80, -hh*0.82, -ht-0.008),
-              ppt( hw*0.80, -hh*0.82, -ht-0.008),
-              ppt( hw*0.80,  hh*0.82, -ht-0.008),
-              ppt(-hw*0.80,  hh*0.82, -ht-0.008)
-            ], '#26303a', '#6e5224', 1);
-            drawPoly([
-              ppt(0, -hh*0.42, -ht-0.016),
-              ppt(hw*0.38, 0, -ht-0.016),
-              ppt(0, hh*0.42, -ht-0.016),
-              ppt(-hw*0.38, 0, -ht-0.016)
-            ], '#b88e3d', '#f4dc92', 1.1);
-          } else {
-            drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
+      for (const item of visible) {
+        if (item.f.name === 'front') {
+          drawPoly(item.pts, '#c79b44', '#f7df94', 1.4);
+          drawPoly([pt(-hw*0.8,-hh*0.82,ht+0.01), pt(hw*0.8,-hh*0.82,ht+0.01), pt(hw*0.8,hh*0.82,ht+0.01), pt(-hw*0.8,hh*0.82,ht+0.01)], art, '#5c431d', 1);
+          const gem = pt(0, hh * 0.88, ht + 0.02); pxRect(gem.x-2, gem.y-1.5, 4, 3, '#ef5b5b');
+          if (item.dot > 0.25) {
+            const bl = pt(-hw*0.68,-hh*0.68,ht+0.02), br = pt(hw*0.68,-hh*0.68,ht+0.02);
+            pxRect(bl.x-5, bl.y-5, 10, 10, '#cf7e22'); pxRect(br.x-5, br.y-5, 10, 10, '#bf373f');
+            ctx.fillStyle = '#fff'; ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+            ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5)); ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
           }
-        });
+          if (flash > 0.01) drawPoly(item.pts, `rgba(255,244,210,${(flash*0.85).toFixed(2)})`, null);
+        } else if (item.f.name === 'back') {
+          drawPoly(item.pts, '#9e7833', '#dfbe74', 1.3);
+          drawPoly([pt(-hw*0.8,-hh*0.82,-ht-0.01), pt(hw*0.8,-hh*0.82,-ht-0.01), pt(hw*0.8,hh*0.82,-ht-0.01), pt(-hw*0.8,hh*0.82,-ht-0.01)], '#26303a', '#6e5224', 1);
+          drawPoly([pt(0,-hh*0.42,-ht-0.02), pt(hw*0.38,0,-ht-0.02), pt(0,hh*0.42,-ht-0.02), pt(-hw*0.38,0,-ht-0.02)], '#b88e3d', '#f4dc92', 1);
+          if (flash > 0.01) drawPoly(item.pts, `rgba(255,244,210,${(flash*0.85).toFixed(2)})`, null);
+        } else {
+          drawPoly(item.pts, item.f.col, '#473314', 0.9);
+        }
       }
     }
 
-    function queuePopup(gx, gy, gz, text, color, p) {
-      if (p <= 0 || p >= 1) return;
-      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.62);
-      const a = p < 0.72 ? 1 : (1 - (p - 0.72) / 0.28);
-      pushDraw(pos.vz - 5, () => {
-        ctx.save(); ctx.globalAlpha = clamp01(a);
-        ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#0d1218'; ctx.fillText(text, Math.round(pos.x + 1.5), Math.round(pos.y + 1.5));
-        ctx.fillStyle = color; ctx.fillText(text, Math.round(pos.x), Math.round(pos.y));
-        ctx.restore();
-      });
+    function drawGroundBlast(gx, gy, p, isShockwave) {
+      if (p < 0 || p >= 1) return;
+      const a = 1 - p, rW = 0.28 + easeOutCubic(p) * (isShockwave ? 1.45 : 1.05);
+      const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
+      drawPoly(pts, `rgba(255,160,56,${(a*0.30).toFixed(2)})`, `rgba(255,232,165,${a.toFixed(2)})`, 1.9);
+      if (p < 0.45) {
+        const up = 1 - p / 0.45, p0 = project(gx, gy, 0.03), p1 = project(gx, gy, 0.03 + 1.05 * up);
+        ctx.strokeStyle = `rgba(255,210,110,${(up*0.58).toFixed(2)})`; ctx.lineWidth = 18 * up; ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
+        ctx.strokeStyle = `rgba(255,255,235,${(up*0.88).toFixed(2)})`; ctx.lineWidth = 6 * up; ctx.stroke();
+      }
+      for (const d of dust) {
+        const p3 = project(gx + Math.cos(d.a)*p*1.15*d.spd, gy + Math.sin(d.a)*p*1.15*d.spd, 0.06 + p*1.45*d.vz - p*p*0.85);
+        pxRect(p3.x, p3.y, d.sz, d.sz, `rgba(255,${Math.round(215 - p*130)},85,${a.toFixed(2)})`);
+      }
     }
 
-    const shards = [
-      { ox: -0.22, oy: -0.26, vx: -1.35, vy: -1.45, vz: 3.6, rx: 4.5, ry: -3.2, col: '#3a546b' },
-      { ox:  0.22, oy: -0.26, vx:  1.45, vy: -1.30, vz: 4.1, rx: -3.8, ry: 4.1, col: '#486882' },
-      { ox: -0.24, oy:  0.02, vx: -1.65, vy:  0.15, vz: 3.3, rx: 5.1, ry: 2.9, col: '#2f4559' },
-      { ox:  0.24, oy:  0.02, vx:  1.60, vy:  0.25, vz: 3.8, rx: -4.4, ry: -3.6, col: '#425e75' },
-      { ox: -0.20, oy:  0.28, vx: -1.25, vy:  1.50, vz: 3.5, rx: 3.9, ry: -4.2, col: '#354d63' },
-      { ox:  0.20, oy:  0.28, vx:  1.35, vy:  1.40, vz: 4.2, rx: -4.8, ry: 3.4, col: '#4e6f8a' }
-    ];
-
-    const debris = Array.from({ length: 18 }, (_, i) => ({
-      a: (i / 18) * Math.PI * 2 + (i % 3) * 0.14,
-      spd: 0.7 + (i % 5) * 0.25,
-      vz: 1.5 + (i % 4) * 0.45,
-      sz: (i % 3 === 0) ? 4 : 3
-    }));
+    function drawLandDust(gx, gy, p) {
+      if (p < 0 || p >= 1) return;
+      const a = 1 - p, rW = 0.35 + easeOutCubic(p) * 0.78;
+      const pts = Array.from({ length: 12 }, (_, i) => { const ang = (i/12)*Math.PI*2; return project(gx + Math.cos(ang)*rW, gy + Math.sin(ang)*rW, 0.03); });
+      drawPoly(pts, null, `rgba(222,214,194,${(a*0.82).toFixed(2)})`, 1.5);
+    }
 
     function render(now) {
-      const dt = Math.min(0.05, (now - lastNow) / 1000);
-      lastNow = now;
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
       simTime += dt * host.timeScale;
-      cam.update();
-      ctx.clearRect(0, 0, W, H);
-
       const g = host.gravity;
-      const tHit = 0.24;
-      const launch = PasswatchStage.evalUpwardLaunch(simTime - tHit, {
-        mode,
-        g,
-        baseX: 0,
-        baseY: 0,
-        baseZ: 0.14,
-        peakZ: mode === 'eruption' ? 2.02 : 1.88,
-        flipSign: -1
-      });
-      const T_SHATTER = tHit + launch.T_AIR;
-      const TOTAL = mode === 'shatter' ? T_SHATTER + 0.85 : tHit + launch.T_ACTIVE + 0.48;
+      const T_DELAY = 0.25;
+      const isShock = mode === 'shockwave', isShatter = mode === 'shatter';
 
-      const hitDt = simTime - tHit;
-      const glowA = hitDt >= 0 && hitDt < 0.56 ? (1 - hitDt / 0.56) : 0;
-      const shake = launch.shake;
-      cam.state.shakeX = shake * Math.sin(simTime * 165);
-      cam.state.shakeY = shake * Math.cos(simTime * 185);
-
-      drawBoard(glowA);
-
-      if (hitDt >= 0 && hitDt < 0.46) {
-        const u = hitDt / 0.46, a = 1 - u;
-        const r = 0.24 + easeOutCubic(u) * 1.18;
-        const wPts = Array.from({ length: 14 }, (_, i) => {
-          const ang = (i / 14) * Math.PI * 2;
-          return project(Math.cos(ang) * r, Math.sin(ang) * r, 0.05);
-        });
-        pushDraw(project(0, 0, 0.05).vz + 2, () => {
-          drawPoly(wPts, `rgba(255,142,48,${(a * 0.22).toFixed(2)})`, `rgba(255,212,110,${(a * 0.94).toFixed(2)})`, 2.1);
-        });
-        for (const db of debris) {
-          const sx3 = Math.cos(db.a) * u * 1.05 * db.spd;
-          const sy3 = Math.sin(db.a) * u * 1.05 * db.spd;
-          const sz3 = Math.max(0.03, 0.08 + u * 1.35 * db.vz - 0.5 * (g * 0.04) * u * u);
-          const dp = project(sx3, sy3, sz3);
-          pushDraw(dp.vz - 0.6, () => pxRect(dp.x, dp.y, db.sz, db.sz, `rgba(255,196,96,${a.toFixed(2)})`));
-        }
-      }
-
-      if (launch.landP >= 0 && mode !== 'shatter') {
-        const la = 1 - launch.landP, lr = 0.36 + easeOutCubic(launch.landP) * 0.72;
-        const lPts = Array.from({ length: 14 }, (_, i) => {
-          const ang = (i / 14) * Math.PI * 2;
-          return project(launch.gx + Math.cos(ang) * lr, launch.gy + Math.sin(ang) * lr, 0.03);
-        });
-        pushDraw(project(launch.gx, launch.gy, 0.03).vz + 4, () => drawPoly(lPts, null, `rgba(232,218,192,${(la * 0.75).toFixed(2)})`, 1.5));
-      }
-
-      if (mode === 'shatter' && simTime >= T_SHATTER) {
-        const sdt = simTime - T_SHATTER;
-        const su = clamp01(sdt / 0.76);
-        const alpha = su < 0.65 ? 1 : (1 - (su - 0.65) / 0.35);
-        for (const s of shards) {
-          const px = launch.gx + s.ox + s.vx * sdt;
-          const py = launch.gy + s.oy + s.vy * sdt;
-          let pz = 0.18 + s.vz * sdt - 0.5 * g * sdt * sdt;
-          if (pz < 0.04) {
-            const t1 = (s.vz + Math.sqrt(s.vz * s.vz + 2 * g * 0.14)) / g;
-            const bt = Math.max(0, sdt - t1);
-            const vzBounce = Math.sqrt(s.vz * s.vz + 2 * g * 0.14) * 0.38;
-            pz = Math.max(0.04, 0.04 + vzBounce * bt - 0.5 * g * bt * bt);
-          }
-          const ang = s.rx * sdt;
-          const hw = 0.16, hh = 0.18;
-          const ca = Math.cos(ang), sa = Math.sin(ang);
-          const pts = [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([lx, ly]) =>
-            project(px + lx * ca - ly * sa, py + lx * sa + ly * ca, pz)
-          );
-          const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
-          pushDraw(depth, () => {
-            ctx.save(); ctx.globalAlpha = clamp01(alpha);
-            drawPoly(pts, s.col, '#f0d07a', 1.3);
-            ctx.restore();
-          });
-        }
-      } else {
-        queueCard3D({
-          gx: launch.gx, gy: launch.gy, gz: launch.gz,
-          pitchX: launch.pitchX, rollY: launch.rollY, yawZ: launch.yawZ,
-          art: '#364d63', atk: '4', hp: hitDt >= 0.02 ? (mode === 'shatter' ? '0' : '2') : '5',
-          flash: launch.flash, flashCol: '255,220,136'
-        });
-      }
-
-      if (hitDt >= 0.02) {
-        queuePopup(launch.gx, launch.gy, launch.gz + 0.36, mode === 'shatter' ? '-5 击破' : '-3', '#ff9e4d', clamp01((hitDt - 0.02) / 0.80));
-      }
-
-      phaseTag.textContent = hitDt < 0 ? '下方引爆前兆' : (launch.inAir ? `原地 360° 空中翻转 (g=${g})` : (mode === 'shatter' ? '砸地无缝崩碎!' : '二次微弹落定'));
-      flushQueue();
-
+      // Call the shared upward launch physics module in stage_runtime.js
+      const st = PasswatchStage.evalUpwardLaunch(simTime - T_DELAY, { mode, g });
+      const TOTAL = T_DELAY + st.T_ACTIVE + 0.78;
       if (host.autoLoop && simTime > TOTAL) simTime = 0;
-      camTag.textContent = `重力 g=${g} · 滞空 ${launch.T_AIR.toFixed(2)}s · 100% 原地无水平位移`;
+
+      const hpText = st.phase === 'idle' ? '5' : (isShatter ? '0' : '2');
+      if (st.phase === 'idle') phaseTag.textContent = `待触发 (g=${g})`;
+      else if (st.phase === 'air') phaseTag.textContent = `空中翻转 ${st.T_AIR.toFixed(2)}s (g=${g})`;
+      else if (st.phase === 'shatter') phaseTag.textContent = '拼接死亡 · 砸地崩碎!';
+      else if (st.phase === 'bounce') phaseTag.textContent = '落地弹性微弹';
+      else phaseTag.textContent = isShatter ? '已崩碎' : '落定';
+
+      cam.state.shakeX = st.shake * Math.sin(simTime * 130); cam.state.shakeY = st.shake * Math.cos(simTime * 155);
+      cam.update(); ctx.clearRect(0, 0, W, H);
+      drawBoard();
+      if (st.blastP >= 0) drawGroundBlast(isShock ? -0.45 : 0, isShock ? -0.45 : 0, st.blastP, isShock);
+      if (st.landP >= 0) drawLandDust(st.gx, st.gy, st.landP);
+      if (st.cardVisible) drawFlippableCard3D({ gx: st.gx, gy: st.gy, gz: st.gz, pitchX: st.pitchX, rollY: st.rollY, yawZ: st.yawZ, art: '#334d63', atk: '3', hp: hpText, flash: st.flash });
+
+      if (st.shatterT >= 0 && st.shatterT < st.T_SHATTER) {
+        const u = st.shatterT / st.T_SHATTER;
+        ctx.save(); ctx.globalAlpha = clamp01(1 - u);
+        for (const sh of shards) {
+          const p = project(sh.vx * st.shatterT * 0.85, sh.vy * st.shatterT * 0.85, Math.max(0.04, 0.18 + sh.vz0 * st.shatterT - 0.5 * g * st.shatterT * st.shatterT));
+          const pw = sh.w * p.s * 0.55, ph = sh.h * p.s * 0.55;
+          pxRect(p.x-pw/2, p.y-ph/2, pw, ph, sh.c);
+          ctx.strokeStyle = '#f2da92'; ctx.lineWidth = 1.2; ctx.strokeRect(Math.round(p.x-pw/2), Math.round(p.y-ph/2), Math.max(3, Math.round(pw)), Math.max(3, Math.round(ph)));
+        }
+        ctx.restore();
+      }
+
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
       requestAnimationFrame(render);
     }
 
-    function updateUI() {
+    function updateButtons() {
       document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
-      const notes = {
-        eruption:  '地爆直抛：纯垂直抛起 + 原地 360° 真双面翻转（露出厚金侧壁与牌背）→ 弹性微弹落尘',
-        shockwave: '侧向冲击波抛翻：带偏轴翻滚角的原地 360° 空中翻转，零水平位移偏移',
-        shatter:   '模块化缝合演示：下方抛翻在砸地瞬间无缝交接给 6 块厚金属边碎片崩碎模块'
-      };
-      hudTag.textContent = notes[mode] || notes.eruption;
+      hudTag.textContent = mode === 'eruption' ? '地爆直抛：按真实重力 g 计算滞空 → 360° 真双面空中翻转 → 弹性微弹'
+        : (mode === 'shockwave' ? '冲击波斜抛：侧下方爆风斜向抛翻 360° → 砸地弹性回位'
+        : '模块化缝合：下方抛翻在砸地瞬间无缝衔接 6 片厚边崩碎');
     }
-
-    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateUI(); }));
-    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateUI(); });
-    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateUI(); });
-    updateUI();
+    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateButtons(); }));
+    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateButtons(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateButtons(); });
+    updateButtons();
     requestAnimationFrame(render);
   </script>
 </body>

@@ -3,20 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Passwatch · 分档打击与远程激光 3D 预览</title>
+  <title>Passwatch · 打击 / 激光 / 龙息 3D 预览</title>
   <script src="stage_runtime.js"></script>
-  <script src="vfx_modules.js"></script>
 </head>
 <body>
   <div class="pw-wrap">
     <div class="pw-bar">
       <div class="pw-grp">
-        <button data-mode="light" class="mode-btn">轻击 1–2 伤</button>
-        <button data-mode="medium" class="mode-btn">中击 3–5 伤</button>
-        <button data-mode="heavy" class="mode-btn">重击 6+ 伤</button>
+        <button data-mode="light" class="mode-btn">1–2 轻击</button>
+        <button data-mode="medium" class="mode-btn">3–5 中击</button>
+        <button data-mode="heavy" class="mode-btn">6+ 重击</button>
         <button data-mode="shield" class="mode-btn">0 伤破盾</button>
-        <button data-mode="ranged" class="mode-btn">远程激光</button>
-        <button data-mode="dragon" class="mode-btn">龙息喷焰</button>
+        <button data-mode="ranged" class="mode-btn">⚡ 远程激光</button>
+        <button data-mode="dragon" class="mode-btn">🔥 龙息喷焰</button>
       </div>
       <div class="pw-grp">
         <button id="btn-play">▶ 重播</button>
@@ -25,9 +24,9 @@
     </div>
 
     <div class="pw-stage">
-      <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
+      <canvas id="stage" width="360" height="270" class="pixel-canvas"></canvas>
       <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
-      <div id="phase-tag" class="pw-hud pw-hud-tr">READY</div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">COMBAT</div>
       <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
     </div>
   </div>
@@ -42,613 +41,277 @@
 
     let simTime = 0, lastNow = performance.now();
     const host = PasswatchStage.createHostBridge({
-      onTune: () => updateUI(),
+      onTune: () => updateButtons(),
       onReplay: () => { simTime = 0; },
       onCam: (preset) => cam.setPreset(preset)
     });
 
     let mode = host.params.mode || 'medium';
     const cam = PasswatchStage.createOrbitCamera(canvas, {
-      yaw: -0.34, pitch: 0.65, dist: 6.4, targetZ: 0.22, fovScale: 1.42, centerY: 0.56,
+      yaw: -0.22, pitch: 0.68, dist: 7.4, targetZ: 0.20, fovScale: 1.42, centerY: 0.56,
       onClick: () => { simTime = 0; }
     });
-    host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
 
-    function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-    function clamp01(x) { return clamp(x, 0, 1); }
+    const ATK_HOME = { x: -1.18, y: -1.32 }, DEF_HOME = { x: 1.18, y: 1.32 };
+    const DX = DEF_HOME.x - ATK_HOME.x, DY = DEF_HOME.y - ATK_HOME.y, DIST = Math.hypot(DX, DY);
+    const DIR_X = DX / DIST, DIR_Y = DY / DIST, AIM_YAW = Math.atan2(-DIR_X, DIR_Y);
+
+    const TIERS = {
+      light:  { kind: 'melee', label: '1–2 轻击', atk: '2', dmgText: '-2', defHp0: '6', defHp1: '4', tLift: 0.16, tHold: 0.07, tLunge: 0.095, tStop: 0.04, tRet: 0.32, pull: 0.22, drift: 0.025, liftZ: 0.46, pitchLift: 0.14, shake: 1.3, ringR: 16, sparkCount: 8, knock: 0.18, doubleWave: false, desc: '1–2 轻击：轻抬并转向瞄准 → 极短减速 → 迅捷轻碰与小火花，不拖节奏' },
+      medium: { kind: 'melee', label: '3–5 中击', atk: '4', dmgText: '-4', defHp0: '6', defHp1: '2', tLift: 0.22, tHold: 0.12, tLunge: 0.11, tStop: 0.07, tRet: 0.40, pull: 0.36, drift: 0.04, liftZ: 0.72, pitchLift: 0.22, shake: 3.0, ringR: 28, sparkCount: 15, knock: 0.34, doubleWave: false, desc: '3–5 中击：升起同时顺滑转向斜向目标 → 短蓄力减速 → 沿瞄准线直砸与受击后退' },
+      heavy:  { kind: 'melee', label: '6+ 重击', atk: '7', dmgText: '-7', defHp0: '8', defHp1: '1', tLift: 0.28, tHold: 0.18, tLunge: 0.12, tStop: 0.11, tRet: 0.48, pull: 0.50, drift: 0.055, liftZ: 0.96, pitchLift: 0.30, shake: 5.5, ringR: 42, sparkCount: 22, knock: 0.52, doubleWave: true, desc: '6+ 重击：高抬转向锁定 → 扎实短蓄力 → 重砸长定帧 + 双层冲击波与强后退' },
+      shield: { kind: 'melee', label: '0 伤破盾', atk: '4', dmgText: '格挡', defHp0: '4', defHp1: '4', tLift: 0.22, tHold: 0.12, tLunge: 0.11, tStop: 0.075, tRet: 0.40, pull: 0.36, drift: 0.04, liftZ: 0.72, pitchLift: 0.22, shake: 2.6, ringR: 30, sparkCount: 18, knock: 0.08, doubleWave: false, desc: '0 伤破盾：撞击浮空单层金盾护板 → 护板碎成金晶片，防守方 0 伤不退' },
+      ranged: { kind: 'ranged', label: '远程激光', atk: '3', dmgText: '-3', defHp0: '6', defHp1: '3', tLift: 0.24, tHold: 0.10, tBeam: 0.28, tRet: 0.30, liftZ: 0.78, pitchAim: -0.14, shake: 2.2, ringR: 24, sparkCount: 14, knock: 0.24, desc: '远程激光：卡牌升起转向瞄准 → 牌首聚焦 → 射出三层像素激光束命中受击' },
+      dragon: { kind: 'dragon', label: '龙息喷焰', atk: '5', dmgText: '-5', defHp0: '8', defHp1: '3', tLift: 0.28, tHold: 0.14, tBreath: 0.62, tRet: 0.36, liftZ: 0.96, pitchInhale: 0.20, pitchBreath: -0.16, shake: 2.8, ringR: 30, sparkCount: 18, knock: 0.30, desc: '龙息喷焰：高抬转向微昂吸气 → 压低牌首喷出连绵 3D 像素火焰锥流与地面火光' }
+    };
+
+    const flamePuffs = Array.from({ length: 42 }, (_, i) => ({ phase: i / 42, spread: ((i * 37) % 100 / 100 - 0.5) * 2.0, zOff: ((i * 53) % 100 / 100 - 0.5) * 0.26, sz: 3.5 + (i % 4) * 1.8, spd: 0.88 + (i % 5) * 0.08 }));
+    const sparks = Array.from({ length: 24 }, (_, i) => { const a = (i / 24) * Math.PI * 2 + (i % 3) * 0.15; return { a, spd: 0.7 + (i % 5) * 0.24, vz: 0.55 + (i % 4) * 0.30, sz: (i % 3 === 0) ? 3.5 : 2.5 }; });
+
+    function clamp01(x) { return Math.max(0, Math.min(1, x)); }
     function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
     function easeInCubic(x) { return x * x * x; }
     function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
-    function project(x, y, z) { return cam.project(x, y, z); }
-
+    function project(gx, gy, gz = 0) { return cam.project(gx, gy, gz); }
+    function pxRect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h))); }
     function drawPoly(pts, fill, stroke, lw = 1) {
       ctx.beginPath();
-      for (let i = 0; i < pts.length; i++) {
-        const px = Math.round(pts[i].x), py = Math.round(pts[i].y);
-        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-      }
+      pts.forEach((p, i) => i === 0 ? ctx.moveTo(Math.round(p.x), Math.round(p.y)) : ctx.lineTo(Math.round(p.x), Math.round(p.y)));
       ctx.closePath();
       if (fill) { ctx.fillStyle = fill; ctx.fill(); }
       if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
     }
-    function pxRect(x, y, w, h, color) {
-      ctx.fillStyle = color;
-      ctx.fillRect(Math.round(x), Math.round(y), Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
-    }
-    function shadeHex(hex, factor) {
-      const n = parseInt(hex.slice(1), 16);
-      const r = clamp(Math.round(((n >> 16) & 255) * factor), 0, 255);
-      const g = clamp(Math.round(((n >> 8) & 255) * factor), 0, 255);
-      const b = clamp(Math.round((n & 255) * factor), 0, 255);
-      return `rgb(${r},${g},${b})`;
-    }
 
-    let drawQueue = [];
-    function pushDraw(depth, fn) { drawQueue.push({ depth, fn }); }
-    function flushQueue() {
-      drawQueue.sort((a, b) => b.depth - a.depth);
-      for (const it of drawQueue) it.fn();
-      drawQueue = [];
-    }
-
-    function drawBoard(targetGlow = 0, glowCol = '255,212,110') {
-      const grad = ctx.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, '#1e2730');
-      grad.addColorStop(1, '#2f3d37');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, W, H);
-
-      const bx = 2.05, by = 2.25, bz0 = -0.22, bz1 = -0.02;
-      const top = [project(-bx,-by,bz1), project(bx,-by,bz1), project(bx,by,bz1), project(-bx,by,bz1)];
-      const bot = [project(-bx,-by,bz0), project(bx,-by,bz0), project(bx,by,bz0), project(-bx,by,bz0)];
-      const walls = [
-        { pts: [bot[0], bot[1], top[1], top[0]], col: '#8d836b' },
-        { pts: [bot[1], bot[2], top[2], top[1]], col: '#786f5a' },
-        { pts: [bot[2], bot[3], top[3], top[2]], col: '#69614e' },
-        { pts: [bot[3], bot[0], top[0], top[3]], col: '#9a9076' },
-      ];
-      walls.sort((a, b) => (b.pts[0].vz + b.pts[1].vz) - (a.pts[0].vz + a.pts[1].vz));
-      for (const w of walls) drawPoly(w.pts, w.col, '#544e3f', 1);
-      drawPoly(top, '#beb498', '#8d836b', 1.2);
-
+    function drawBoard() {
+      const bg = ctx.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#202b32'); bg.addColorStop(1, '#364a3e');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+      drawPoly([project(-2.8,-2.6,-0.08), project(2.8,-2.6,-0.08), project(2.8,2.6,-0.08), project(-2.8,2.6,-0.08)], '#c6bc9f', '#8e846c');
       const tiles = [];
-      for (let r = -1; r <= 1; r++) {
-        for (let c = -1; c <= 1; c++) {
-          const cx = c * 1.24, cy = r * 1.38;
-          tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz });
-        }
-      }
+      for (let r = -2; r <= 2; r++) for (let c = -1; c <= 1; c++) { const cx = c * 1.18, cy = r * 1.32; tiles.push({ r, c, cx, cy, vz: project(cx, cy, 0).vz }); }
       tiles.sort((a, b) => b.vz - a.vz);
       for (const tl of tiles) {
-        const hw = 0.57, hh = 0.64;
-        const q = [
-          project(tl.cx - hw, tl.cy - hh, 0),
-          project(tl.cx + hw, tl.cy - hh, 0),
-          project(tl.cx + hw, tl.cy + hh, 0),
-          project(tl.cx - hw, tl.cy + hh, 0)
-        ];
-        const baseCol = (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652';
-        drawPoly(q, baseCol, '#263038', 1);
-        if (tl.c === 1 && tl.r === 1 && targetGlow > 0.01) {
-          drawPoly(q, `rgba(${glowCol},${(targetGlow * 0.25).toFixed(2)})`, `rgba(${glowCol},${targetGlow.toFixed(2)})`, 1.6);
-        }
+        const hw = 0.55, hh = 0.62;
+        drawPoly([project(tl.cx-hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy-hh,0), project(tl.cx+hw,tl.cy+hh,0), project(tl.cx-hw,tl.cy+hh,0)], (tl.r + tl.c) % 2 === 0 ? '#3f4c58' : '#3a4652', '#29323b');
       }
     }
 
-    function queueCard3D(opts) {
-      const {
-        gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
-        art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94',
-        atk = '4', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
-        flash = 0, flashCol = '255,244,210', hasShield = false, shieldBreakU = 0
-      } = opts;
-      const hw = 0.45, hh = 0.55, ht = 0.068;
-      const cx = Math.cos(pitchX), sx = Math.sin(pitchX);
-      const cy = Math.cos(rollY), sy = Math.sin(rollY);
+    function cardLocalToWorld(gx, gy, gz, pitchX, yawZ, lx, ly, lz) {
+      const cx = Math.cos(pitchX), sx = Math.sin(pitchX), cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
+      return { x: gx + (lx * cz - y1 * sz), y: gy + (lx * sz + y1 * cz), z: Math.max(0.02, gz + z1) };
+    }
+
+    function drawCard3D(opts) {
+      const { gx, gy, gz = 0.14, pitchX = 0, yawZ = 0, art = '#6b2830', atk = '3', hp = '6', isEnemy = false, flash = 0, flashColor = '255,250,235' } = opts;
+      const hw = 0.45, hh = 0.54, thick = 0.11;
+      const pt = (lx, ly, lz) => { const w = cardLocalToWorld(gx, gy, gz, pitchX, yawZ, lx, ly, lz); return project(w.x, w.y, w.z); };
+
+      const shAlpha = clamp01(0.42 - (gz - 0.14) * 0.22), shScale = 1.0 + Math.max(0, gz - 0.14) * 0.15;
       const cz = Math.cos(yawZ), sz = Math.sin(yawZ);
-      const rot = (lx, ly, lz) => {
-        const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
-        const x2 = lx * cy + z1 * sy, z2 = -lx * sy + z1 * cy;
-        return { x: x2 * cz - y1 * sz, y: x2 * sz + y1 * cz, z: z2 };
-      };
-      const wpt = (lx, ly, lz) => {
-        const r = rot(lx, ly, lz);
-        return { x: gx + r.x, y: gy + r.y, z: Math.max(0.01, gz + r.z) };
-      };
-      const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
+      drawPoly([[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([lx, ly]) => project(gx + (lx*cz-ly*sz)*shScale, gy + (lx*sz+ly*cz)*shScale, 0.02)), `rgba(10,14,20,${shAlpha.toFixed(2)})`, null);
 
-      const shA = clamp01(0.44 - (gz - 0.14) * 0.16);
-      const shS = Math.max(0.60, 1.0 - Math.max(0, gz - 0.14) * 0.12);
-      pushDraw(project(gx, gy, 0.01).vz + 10, () => {
-        drawPoly([
-          project(gx - hw * shS, gy - hh * shS, 0.01),
-          project(gx + hw * shS, gy - hh * shS, 0.01),
-          project(gx + hw * shS, gy + hh * shS, 0.01),
-          project(gx - hw * shS, gy + hh * shS, 0.01)
-        ], `rgba(8,12,18,${shA.toFixed(2)})`, null);
-      });
-
-      const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
-      const sideDefs = [
-        { n: [0, -1, 0], verts: [[-hw,-hh,-ht],[hw,-hh,-ht],[hw,-hh,ht],[-hw,-hh,ht]], col: '#9c732e' },
-        { n: [0,  1, 0], verts: [[hw,hh,-ht],[-hw,hh,-ht],[-hw,hh,ht],[hw,hh,ht]], col: '#9c732e' },
-        { n: [1,  0, 0], verts: [[hw,-hh,-ht],[hw,hh,-ht],[hw,hh,ht],[hw,-hh,ht]], col: '#9c732e' },
-        { n: [-1, 0, 0], verts: [[-hw,hh,-ht],[-hw,-hh,-ht],[-hw,-hh,ht],[-hw,hh,ht]], col: '#9c732e' },
+      const walls = [
+        { pts: [pt(-hw,-hh,-thick), pt(hw,-hh,-thick), pt(hw,-hh,0), pt(-hw,-hh,0)], col: '#785725' },
+        { pts: [pt(hw,-hh,-thick), pt(hw,hh,-thick), pt(hw,hh,0), pt(hw,-hh,0)], col: '#5c421c' },
+        { pts: [pt(hw,hh,-thick), pt(-hw,hh,-thick), pt(-hw,hh,0), pt(hw,hh,0)], col: '#4e3716' },
+        { pts: [pt(-hw,hh,-thick), pt(-hw,-hh,-thick), pt(-hw,-hh,0), pt(-hw,hh,0)], col: '#8a662c' },
       ];
-      for (const sd of sideDefs) {
-        const wn = rot(sd.n[0], sd.n[1], sd.n[2]);
-        const ws = sd.verts.map(v => wpt(v[0], v[1], v[2]));
-        const mc = { x: (ws[0].x+ws[2].x)*0.5, y: (ws[0].y+ws[2].y)*0.5, z: (ws[0].z+ws[2].z)*0.5 };
-        const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
-        if (wn.x*toCam.x + wn.y*toCam.y + wn.z*toCam.z <= 0) continue;
-        const pts = ws.map(w => project(w.x, w.y, w.z));
-        const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
-        const ndl = clamp(0.62 + 0.45 * (wn.x*lightDir.x + wn.y*lightDir.y + wn.z*lightDir.z), 0.48, 1.12);
-        pushDraw(depth, () => drawPoly(pts, shadeHex(sd.col, ndl), '#473314', 0.9));
-      }
+      walls.sort((a, b) => (b.pts[0].vz+b.pts[1].vz) - (a.pts[0].vz+a.pts[1].vz));
+      for (const w of walls) drawPoly(w.pts, w.col, '#3d2c12', 0.8);
 
-      const topPts = [ppt(-hw,-hh,ht), ppt(hw,-hh,ht), ppt(hw,hh,ht), ppt(-hw,hh,ht)];
-      const topDepth = (topPts[0].vz + topPts[1].vz + topPts[2].vz + topPts[3].vz) * 0.25;
-      pushDraw(topDepth, () => {
-        drawPoly(topPts, frameCol, rimCol, 1.5);
-        drawPoly([
-          ppt(-hw*0.80, -hh*0.82, ht+0.008),
-          ppt( hw*0.80, -hh*0.82, ht+0.008),
-          ppt( hw*0.80,  hh*0.82, ht+0.008),
-          ppt(-hw*0.80,  hh*0.82, ht+0.008)
-        ], art, '#5c431d', 1);
-        if (atk !== '') {
-          const bl = ppt(-hw*0.67, -hh*0.67, ht+0.02);
-          const br = ppt( hw*0.67, -hh*0.67, ht+0.02);
-          pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
-          pxRect(br.x - 7, br.y - 7, 14, 14, hpCol);
-          ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
-          ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
-        }
-        if (flash > 0.01) drawPoly(topPts, `rgba(${flashCol},${(flash * 0.85).toFixed(2)})`, null);
-      });
-
-      // Single floating gold crystal shield plate
-      if (hasShield && shieldBreakU < 1) {
-        const sb = shieldBreakU;
-        const sz = ht + 0.22 - (sb > 0 && sb < 0.34 ? (sb / 0.34) * 0.06 : 0);
-        const sa = sb === 0 ? 1 : (sb < 0.34 ? 1 : (1 - (sb - 0.34) / 0.66));
-        const sc = sb === 0 ? 1 : (sb < 0.34 ? 1 : 1 + ((sb - 0.34) / 0.66) * 0.32);
-        const oct = [
-          [-0.22, -0.44], [0.22, -0.44], [0.40, -0.26], [0.40, 0.26],
-          [0.22, 0.44], [-0.22, 0.44], [-0.40, 0.26], [-0.40, -0.26]
-        ].map(([x, y]) => ppt(x * sc, y * sc, sz + (sb > 0.34 ? (sb - 0.34) * 0.14 : 0)));
-        pushDraw(topDepth - 0.6, () => {
-          drawPoly(oct, `rgba(255,212,92,${(sa * 0.24).toFixed(2)})`, `rgba(255,244,186,${(sa * 0.94).toFixed(2)})`, 1.7);
-          if (sb > 0.05) {
-            const c0 = ppt(0, 0, sz), c1 = ppt(-0.28, -0.22, sz), c2 = ppt(0.28, 0.24, sz), c3 = ppt(-0.22, 0.26, sz);
-            ctx.strokeStyle = `rgba(255,255,255,${sa.toFixed(2)})`; ctx.lineWidth = 1.6;
-            ctx.beginPath(); ctx.moveTo(c1.x, c1.y); ctx.lineTo(c0.x, c0.y); ctx.lineTo(c2.x, c2.y); ctx.moveTo(c0.x, c0.y); ctx.lineTo(c3.x, c3.y); ctx.stroke();
-          }
-        });
-      }
+      drawPoly([pt(-hw,-hh,0), pt(hw,-hh,0), pt(hw,hh,0), pt(-hw,hh,0)], '#c79b44', '#f7df94', 1.4);
+      drawPoly([pt(-hw*0.8,-hh*0.82,0.01), pt(hw*0.8,-hh*0.82,0.01), pt(hw*0.8,hh*0.82,0.01), pt(-hw*0.8,hh*0.82,0.01)], art, '#5c431d', 1);
+      const gem = pt(0, hh * 0.88, 0.02); pxRect(gem.x - 2, gem.y - 1.5, 4, 3, isEnemy ? '#ef5b5b' : '#4ee2d2');
+      const bl = pt(-hw*0.68,-hh*0.68,0.03), br = pt(hw*0.68,-hh*0.68,0.03);
+      pxRect(bl.x-5, bl.y-5, 10, 10, '#cf7e22'); pxRect(br.x-5, br.y-5, 10, 10, '#bf373f');
+      ctx.fillStyle = '#fff'; ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5)); ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
+      if (flash > 0.01) drawPoly([pt(-hw,-hh,0.04), pt(hw,-hh,0.04), pt(hw,hh,0.04), pt(-hw,hh,0.04)], `rgba(${flashColor},${(flash*0.85).toFixed(2)})`, null);
     }
 
-    function queuePopup(gx, gy, gz, text, color, p) {
+    function drawFloatingShieldPlate(gx, gy, impactFlash) {
+      const hw = 0.50, hh = 0.58, z = 0.34 - impactFlash * 0.06;
+      const pts = [[-0.65*hw,-hh],[0.65*hw,-hh],[hw,-0.68*hh],[hw,0.68*hh],[0.65*hw,hh],[-0.65*hw,hh],[-hw,0.68*hh],[-hw,-0.68*hh]].map(([x, y]) => project(gx + x, gy + y, z));
+      drawPoly(pts, `rgba(255,224,122,${(0.28 + impactFlash * 0.45).toFixed(2)})`, '#fff6c8', 1.4);
+    }
+
+    function drawFloatingDmg(gx, gy, gz, text, color, p, big = false) {
       if (p <= 0 || p >= 1) return;
-      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.62);
-      const a = p < 0.72 ? 1 : (1 - (p - 0.72) / 0.28);
-      pushDraw(pos.vz - 5, () => {
-        ctx.save(); ctx.globalAlpha = clamp01(a);
-        ctx.font = 'bold 16px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#0d1218'; ctx.fillText(text, Math.round(pos.x + 1.5), Math.round(pos.y + 1.5));
-        ctx.fillStyle = color; ctx.fillText(text, Math.round(pos.x), Math.round(pos.y));
-        ctx.restore();
-      });
-    }
-
-    const tiers = {
-      light:  { tLift: 0.14, liftZ: 0.46, tHold: 0.06, tDash: 0.085, tStop: 0.035, recoil: 0.13, shake: 1.8, atk: '2', dmg: '-2', hp0: '5', hp1: '3', glow: '255,226,140' },
-      medium: { tLift: 0.20, liftZ: 0.72, tHold: 0.11, tDash: 0.100, tStop: 0.065, recoil: 0.25, shake: 4.0, atk: '4', dmg: '-4', hp0: '6', hp1: '2', glow: '255,198,96' },
-      heavy:  { tLift: 0.26, liftZ: 0.96, tHold: 0.17, tDash: 0.110, tStop: 0.105, recoil: 0.36, shake: 6.4, atk: '7', dmg: '-7', hp0: '9', hp1: '2', glow: '255,112,56' },
-      shield: { tLift: 0.20, liftZ: 0.72, tHold: 0.11, tDash: 0.100, tStop: 0.070, recoil: 0.00, shake: 3.6, atk: '5', dmg: '格挡', hp0: '5', hp1: '5', glow: '255,224,112' }
-    };
-
-    const sparks = Array.from({ length: 16 }, (_, i) => ({
-      a: (i / 16) * Math.PI * 2 + (i % 3) * 0.18,
-      spd: 0.8 + (i % 4) * 0.28,
-      vz: 0.55 + (i % 3) * 0.35,
-      sz: (i % 3 === 0) ? 4 : 3
-    }));
-
-    function renderMelee(t) {
-      const cfg = tiers[mode] || tiers.medium;
-      const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
-      const dx = tx - sx, dy = ty - sy;
-      const dist = Math.hypot(dx, dy);
-      const ux = dx / dist, uy = dy / dist;
-      const stopDist = 0.82;
-      const stopX = tx - ux * stopDist, stopY = ty - uy * stopDist;
-      const aimYaw = Math.atan2(dy, dx) - Math.PI * 0.5;
-
-      const t0 = 0;
-      const t1 = t0 + cfg.tLift;
-      const t2 = t1 + cfg.tHold;
-      const t3 = t2 + cfg.tDash;
-      const t4 = t3 + cfg.tStop;
-      const t5 = t4 + 0.30;
-      const TOTAL = t5 + 0.42;
-
-      let ax = sx, ay = sy, az = 0.14, apitch = 0, aroll = 0, ayaw = 0;
-      if (t < t1) {
-        const u = easeOutCubic(t / cfg.tLift);
-        az = 0.14 + cfg.liftZ * u;
-        ayaw = aimYaw * u;
-        apitch = -0.16 * u;
-      } else if (t < t2) {
-        const u = (t - t1) / cfg.tHold;
-        az = 0.14 + cfg.liftZ + 0.04 * Math.sin(u * Math.PI * 0.5);
-        ayaw = aimYaw;
-        apitch = -0.20;
-      } else if (t < t3) {
-        const u = easeInCubic((t - t2) / cfg.tDash);
-        ax = sx + (stopX - sx) * u;
-        ay = sy + (stopY - sy) * u;
-        az = (0.14 + cfg.liftZ) * (1 - u) + 0.24 * u;
-        ayaw = aimYaw;
-        apitch = -0.20 * (1 - u) + 0.22 * u;
-      } else if (t < t4) {
-        ax = stopX; ay = stopY; az = 0.24; ayaw = aimYaw; apitch = 0.22;
-      } else if (t < t5) {
-        const u = easeInOutQuad((t - t4) / 0.30);
-        ax = stopX * (1 - u) + sx * u;
-        ay = stopY * (1 - u) + sy * u;
-        az = 0.24 * (1 - u) + 0.14 * u + Math.sin(u * Math.PI) * 0.24;
-        ayaw = aimYaw * (1 - u);
-        apitch = 0.22 * (1 - u);
-      }
-
-      const hitDt = t - t3;
-      const intensity = mode === 'heavy' ? 1.32 : (mode === 'light' ? 0.68 : (mode === 'shield' ? 0 : 1.0));
-      const rea = (mode !== 'shield' && window.PasswatchVFXModules)
-        ? window.PasswatchVFXModules.evalReaction('recoil', hitDt, { tx, ty, dirX: ux, dirY: uy, g: host.gravity, intensity })
-        : { gx: tx, gy: ty, gz: 0.14, pitchX: 0, rollY: 0, yawZ: 0, flash: 0, flashCol: '255,244,210', landP: -1 };
-
-      const glowA = hitDt >= 0 && hitDt < 0.48 ? (1 - hitDt / 0.48) : 0;
-      const shake = hitDt >= 0 && hitDt < 0.20 ? (1 - hitDt / 0.20) * cfg.shake : 0;
-      cam.state.shakeX = shake * Math.sin(t * 150);
-      cam.state.shakeY = shake * Math.cos(t * 170);
-
-      drawBoard(glowA, cfg.glow);
-
-      if (rea.landP >= 0) {
-        const la = 1 - rea.landP, lr = 0.34 + easeOutCubic(rea.landP) * 0.56;
-        const lPts = Array.from({ length: 12 }, (_, k) => {
-          const ang = (k / 12) * Math.PI * 2;
-          return project(rea.gx + Math.cos(ang) * lr, rea.gy + Math.sin(ang) * lr, 0.03);
-        });
-        pushDraw(project(rea.gx, rea.gy, 0.03).vz + 4, () => drawPoly(lPts, null, `rgba(232,218,192,${(la * 0.72).toFixed(2)})`, 1.4));
-      }
-
-      const shieldBreakU = mode === 'shield' && hitDt >= 0 ? clamp01(hitDt / 0.46) : 0;
-      queueCard3D({
-        gx: rea.gx, gy: rea.gy, gz: rea.gz,
-        pitchX: rea.pitchX, rollY: rea.rollY, yawZ: rea.yawZ,
-        art: '#364d63', atk: '3', hp: hitDt >= 0.02 ? cfg.hp1 : cfg.hp0,
-        flash: rea.flash, flashCol: rea.flashCol,
-        hasShield: mode === 'shield', shieldBreakU
-      });
-      queueCard3D({
-        gx: ax, gy: ay, gz: az, pitchX: apitch, rollY: aroll, yawZ: ayaw,
-        art: '#5e3828', atk: cfg.atk, hp: '6',
-        flash: hitDt >= 0 && hitDt < 0.08 ? 0.35 : 0
-      });
-
-      if (hitDt >= 0 && hitDt < 0.44) {
-        const u = hitDt / 0.44, a = 1 - u;
-        const cx = tx - ux * 0.28, cy = ty - uy * 0.28, cz = 0.34;
-        const r = 0.22 + easeOutCubic(u) * (mode === 'heavy' ? 1.25 : 0.85);
-        const wPts = Array.from({ length: 14 }, (_, i) => {
-          const ang = (i / 14) * Math.PI * 2;
-          return project(tx + Math.cos(ang) * r, ty + Math.sin(ang) * r, 0.05);
-        });
-        pushDraw(project(tx, ty, 0.05).vz + 2, () => {
-          drawPoly(wPts, null, `rgba(${cfg.glow},${(a * 0.90).toFixed(2)})`, mode === 'heavy' ? 2.4 : 1.7);
-          if (mode === 'heavy') {
-            const r2 = 0.14 + easeOutCubic(clamp01(u * 1.3)) * 0.80;
-            const wPts2 = Array.from({ length: 14 }, (_, i) => {
-              const ang = (i / 14) * Math.PI * 2;
-              return project(tx + Math.cos(ang) * r2, ty + Math.sin(ang) * r2, 0.06);
-            });
-            drawPoly(wPts2, null, `rgba(255,250,224,${(a * 0.85).toFixed(2)})`, 1.5);
-          }
-        });
-
-        const sLen = 0.34 + easeOutCubic(u) * (mode === 'heavy' ? 0.56 : 0.36);
-        const pA = project(cx - sLen, cy - sLen, cz), pB = project(cx + sLen, cy + sLen, cz);
-        const pC = project(cx - sLen, cy + sLen, cz), pD = project(cx + sLen, cy - sLen, cz);
-        pushDraw(project(cx, cy, cz).vz - 1, () => {
-          ctx.lineCap = 'square';
-          ctx.strokeStyle = `rgba(${cfg.glow},${(a * 0.95).toFixed(2)})`; ctx.lineWidth = mode === 'heavy' ? 4 : 2.8;
-          ctx.beginPath(); ctx.moveTo(pA.x, pA.y); ctx.lineTo(pB.x, pB.y); ctx.moveTo(pC.x, pC.y); ctx.lineTo(pD.x, pD.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(255,255,255,${(a * 0.95).toFixed(2)})`; ctx.lineWidth = 1.4;
-          ctx.stroke();
-        });
-
-        const spCnt = mode === 'light' ? 7 : (mode === 'heavy' ? 16 : 11);
-        for (let i = 0; i < spCnt; i++) {
-          const sp = sparks[i];
-          const sx3 = cx + Math.cos(sp.a) * u * 1.05 * sp.spd;
-          const sy3 = cy + Math.sin(sp.a) * u * 1.05 * sp.spd;
-          const sz3 = cz + u * 0.95 * sp.vz - 0.85 * u * u;
-          const spp = project(sx3, sy3, Math.max(0.04, sz3));
-          pushDraw(spp.vz - 0.5, () => pxRect(spp.x, spp.y, sp.sz, sp.sz, `rgba(${cfg.glow},${a.toFixed(2)})`));
-        }
-      }
-
-      if (hitDt >= 0.02) queuePopup(rea.gx, rea.gy, Math.max(0.52, rea.gz + 0.34), cfg.dmg, mode === 'shield' ? '#ffe278' : '#ff944d', clamp01((hitDt - 0.02) / 0.72));
-
-      phaseTag.textContent = t < t1 ? '升起转向' : (t < t2 ? '短蓄力减速' : (t < t3 ? '突进直砸' : (t < t4 ? '命中定帧' : '回位与重心回弹')));
-      flushQueue();
-      return TOTAL;
-    }
-
-    function renderRanged(t) {
-      const TOTAL = 1.48;
-      const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
-      const dx = tx - sx, dy = ty - sy, dist = Math.hypot(dx, dy);
-      const ux = dx / dist, uy = dy / dist;
-      const aimYaw = Math.atan2(dy, dx) - Math.PI * 0.5;
-
-      let az = 0.14, ayaw = 0, apitch = 0, aFlash = 0;
-      if (t < 0.22) {
-        const u = easeOutCubic(t / 0.22);
-        az = 0.14 + 0.62 * u; ayaw = aimYaw * u; apitch = -0.18 * u;
-      } else if (t < 0.31) {
-        const u = (t - 0.22) / 0.09;
-        az = 0.76; ayaw = aimYaw; apitch = -0.18; aFlash = u * 0.65;
-      } else if (t < 0.55) {
-        const u = (t - 0.31) / 0.24;
-        const recoil = Math.sin(clamp01(u * 2.5) * Math.PI) * 0.08;
-        az = 0.76 + recoil * 0.4; ayaw = aimYaw; apitch = -0.18 - recoil * 1.4; aFlash = (1 - u) * 0.55;
-      } else {
-        const u = easeInOutQuad(clamp01((t - 0.55) / 0.30));
-        az = 0.76 * (1 - u) + 0.14 * u; ayaw = aimYaw * (1 - u); apitch = -0.18 * (1 - u);
-      }
-
-      const firing = t >= 0.31 && t <= 0.55;
-      const fireU = firing ? (t - 0.31) / 0.24 : (t > 0.55 ? 1 : 0);
-      const hitDt = t - 0.34;
-      const rea = window.PasswatchVFXModules
-        ? window.PasswatchVFXModules.evalReaction('recoil', hitDt, { tx, ty, dirX: ux, dirY: uy, g: host.gravity, intensity: 0.92 })
-        : { gx: tx, gy: ty, gz: 0.14, pitchX: 0, rollY: 0, yawZ: 0, flash: 0, flashCol: '150,242,255', landP: -1 };
-      const shake = firing ? 3.2 * (1 - fireU * 0.5) : 0;
-      cam.state.shakeX = shake * Math.sin(t * 165);
-      cam.state.shakeY = shake * Math.cos(t * 185);
-
-      const glowA = hitDt >= 0 && hitDt < 0.46 ? (1 - hitDt / 0.46) : 0;
-      drawBoard(glowA, '120,234,255');
-
-      if (rea.landP >= 0) {
-        const la = 1 - rea.landP, lr = 0.34 + easeOutCubic(rea.landP) * 0.52;
-        const lPts = Array.from({ length: 12 }, (_, k) => {
-          const ang = (k / 12) * Math.PI * 2;
-          return project(rea.gx + Math.cos(ang) * lr, rea.gy + Math.sin(ang) * lr, 0.03);
-        });
-        pushDraw(project(rea.gx, rea.gy, 0.03).vz + 4, () => drawPoly(lPts, null, `rgba(232,218,192,${(la * 0.70).toFixed(2)})`, 1.4));
-      }
-
-      queueCard3D({
-        gx: rea.gx, gy: rea.gy, gz: rea.gz,
-        pitchX: rea.pitchX, rollY: rea.rollY, yawZ: rea.yawZ,
-        art: '#364d63', atk: '3', hp: hitDt >= 0.02 ? '2' : '5',
-        flash: rea.flash, flashCol: '150,242,255'
-      });
-      queueCard3D({ gx: sx, gy: sy, gz: az, pitchX: apitch, yawZ: ayaw, art: '#2a4a5e', atk: '3', hp: '4', flash: aFlash, flashCol: '160,244,255' });
-
-      const muzzle = { x: sx + ux * 0.42, y: sy + uy * 0.42, z: az + 0.05 };
-      const targetPt = { x: tx, y: ty, z: 0.24 };
-
-      if (t >= 0.20 && t < 0.33) {
-        const cu = (t - 0.20) / 0.13;
-        const mp = project(muzzle.x, muzzle.y, muzzle.z);
-        pushDraw(mp.vz - 1, () => {
-          const r = 4 + cu * 7;
-          pxRect(mp.x - r, mp.y - r, r * 2, r * 2, `rgba(110,228,255,${(cu * 0.75).toFixed(2)})`);
-          pxRect(mp.x - r * 0.45, mp.y - r * 0.45, r * 0.9, r * 0.9, `rgba(245,254,255,${cu.toFixed(2)})`);
-        });
-      }
-
-      if (firing) {
-        const beamEnv = fireU < 0.16 ? (fireU / 0.16) : (fireU > 0.72 ? (1 - fireU) / 0.28 : 1.0);
-        const reach = clamp01(fireU / 0.14);
-        const endPt = {
-          x: muzzle.x + (targetPt.x - muzzle.x) * reach,
-          y: muzzle.y + (targetPt.y - muzzle.y) * reach,
-          z: muzzle.z + (targetPt.z - muzzle.z) * reach
-        };
-        const p0 = project(muzzle.x, muzzle.y, muzzle.z), p1 = project(endPt.x, endPt.y, endPt.z);
-        pushDraw(p1.vz - 1.2, () => {
-          ctx.lineCap = 'round';
-          ctx.strokeStyle = `rgba(64,196,255,${(beamEnv * 0.36).toFixed(2)})`; ctx.lineWidth = 18 * beamEnv;
-          ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(128,236,255,${(beamEnv * 0.78).toFixed(2)})`; ctx.lineWidth = 9 * beamEnv;
-          ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-          ctx.strokeStyle = `rgba(246,254,255,${(beamEnv * 0.98).toFixed(2)})`; ctx.lineWidth = 3.2 * beamEnv;
-          ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-        });
-      }
-
-      if (hitDt >= 0 && hitDt < 0.42) {
-        const u = hitDt / 0.42, a = 1 - u;
-        const r = 0.20 + easeOutCubic(u) * 0.85;
-        const wPts = Array.from({ length: 14 }, (_, i) => {
-          const ang = (i / 14) * Math.PI * 2;
-          return project(tx + Math.cos(ang) * r, ty + Math.sin(ang) * r, 0.05);
-        });
-        pushDraw(project(tx, ty, 0.05).vz + 2, () => drawPoly(wPts, null, `rgba(140,240,255,${(a * 0.90).toFixed(2)})`, 1.8));
-        for (let i = 0; i < 10; i++) {
-          const sp = sparks[i];
-          const spp = project(tx + Math.cos(sp.a) * u * 0.95 * sp.spd, ty + Math.sin(sp.a) * u * 0.95 * sp.spd, 0.22 + u * 0.8 * sp.vz - 0.7 * u * u);
-          pushDraw(spp.vz - 0.5, () => pxRect(spp.x, spp.y, 3, 3, `rgba(196,248,255,${a.toFixed(2)})`));
-        }
-      }
-
-      if (hitDt >= 0.02) queuePopup(rea.gx, rea.gy, Math.max(0.52, rea.gz + 0.34), '-3', '#84ecff', clamp01((hitDt - 0.02) / 0.72));
-      phaseTag.textContent = t < 0.22 ? '升起转向瞄准' : (t < 0.31 ? '牌首聚焦锁定' : (firing ? '射出三层像素激光束' : '回落归正'));
-      flushQueue();
-      return TOTAL;
-    }
-
-    // Dragon Breath: 3D volumetric pixel flame jet with slight sweeping cone & ground firelight
-    const breathEmbers = Array.from({ length: 22 }, (_, i) => ({
-      phase: (i / 22),
-      spread: ((i % 7) - 3) * 0.11,
-      lift: 0.25 + (i % 5) * 0.18,
-      sz: (i % 3 === 0) ? 4 : 3
-    }));
-
-    function renderDragon(t) {
-      const TOTAL = 1.72;
-      const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
-      const dx = tx - sx, dy = ty - sy, dist = Math.hypot(dx, dy);
-      const ux = dx / dist, uy = dy / dist;
-      const pxPerp = -uy, pyPerp = ux;
-      const baseYaw = Math.atan2(dy, dx) - Math.PI * 0.5;
-
-      const t1 = 0.24, t2 = 0.36, t3 = 0.92, t4 = 1.22;
-      const breathing = t >= t2 && t <= t3;
-      const breathU = breathing ? (t - t2) / (t3 - t2) : (t > t3 ? 1 : 0);
-      const sweep = breathing ? Math.sin(breathU * Math.PI * 2.2) * 0.16 : 0;
-
-      let az = 0.14, ayaw = 0, apitch = 0, aFlash = 0;
-      if (t < t1) {
-        const u = easeOutCubic(t / t1);
-        az = 0.14 + 0.80 * u; ayaw = baseYaw * u; apitch = -0.24 * u;
-      } else if (t < t2) {
-        const u = (t - t1) / (t2 - t1);
-        az = 0.94 + u * 0.08; ayaw = baseYaw; apitch = -0.24 - u * 0.12; aFlash = u * 0.55;
-      } else if (t < t3) {
-        az = 0.98 + Math.sin(t * 48) * 0.025;
-        ayaw = baseYaw + sweep * 0.65;
-        apitch = 0.16;
-        aFlash = 0.35 + Math.sin(t * 60) * 0.12;
-      } else if (t < t4) {
-        const u = easeInOutQuad((t - t3) / (t4 - t3));
-        az = 0.98 * (1 - u) + 0.14 * u; ayaw = baseYaw * (1 - u); apitch = 0.16 * (1 - u);
-      }
-
-      const hitDt = t - (t2 + 0.06);
-      const burnEnv = breathing ? clamp01(breathU * 4) : (t > t3 ? clamp01(1 - (t - t3) / 0.38) : 0);
-      const shake = breathing ? 3.4 * (0.7 + Math.sin(t * 70) * 0.3) : 0;
-      cam.state.shakeX = shake * Math.sin(t * 145);
-      cam.state.shakeY = shake * Math.cos(t * 165);
-
-      drawBoard(burnEnv * 0.95, '255,128,44');
-
-      // Target card scorched & shuddering
-      const shudder = breathing ? Math.sin(t * 95) * 0.045 : 0;
-      queueCard3D({
-        gx: tx + burnEnv * 0.12 + shudder, gy: ty + burnEnv * 0.12 - shudder, gz: 0.14,
-        pitchX: -burnEnv * 0.18, rollY: shudder * 1.4,
-        art: '#364d63', atk: '3', hp: t >= t2 + 0.24 ? '1' : '5',
-        flash: burnEnv * (0.45 + Math.sin(t * 55) * 0.18), flashCol: '255,148,52'
-      });
-      queueCard3D({
-        gx: sx, gy: sy, gz: az, pitchX: apitch, yawZ: ayaw,
-        art: '#6b2a22', atk: '5', hp: '6', flash: aFlash, flashCol: '255,186,78'
-      });
-
-      const muzzle = { x: sx + ux * 0.44, y: sy + uy * 0.44, z: az - 0.02 };
-      const aimTarget = {
-        x: tx + pxPerp * sweep * 1.1,
-        y: ty + pyPerp * sweep * 1.1,
-        z: 0.22
-      };
-
-      if (breathing || (t > t3 && t < t3 + 0.18)) {
-        const env = breathing
-          ? (breathU < 0.14 ? breathU / 0.14 : (breathU > 0.84 ? (1 - breathU) / 0.16 : 1.0))
-          : (1 - (t - t3) / 0.18) * 0.5;
-        const reach = breathing ? clamp01(breathU / 0.16) : 1.0;
-
-        // Ground warm firelight ellipse under flame cone
-        const midX = muzzle.x + (aimTarget.x - muzzle.x) * 0.62 * reach;
-        const midY = muzzle.y + (aimTarget.y - muzzle.y) * 0.62 * reach;
-        const glPts = Array.from({ length: 12 }, (_, i) => {
-          const a = (i / 12) * Math.PI * 2;
-          return project(midX + Math.cos(a) * 0.95 * reach, midY + Math.sin(a) * 0.95 * reach, 0.02);
-        });
-        pushDraw(project(midX, midY, 0.02).vz + 5, () => drawPoly(glPts, `rgba(255,112,34,${(env * 0.26).toFixed(2)})`, null));
-
-        // 26 overlapping 3D pixel flame puffs forming a continuous volumetric cone
-        const PUFFS = 26;
-        for (let i = 0; i < PUFFS; i++) {
-          const rawU = ((i / PUFFS) + t * 2.6) % 1;
-          if (rawU > reach) continue;
-          const u = rawU;
-          const wobble = Math.sin(u * 14 - t * 28 + i) * (0.06 + u * 0.22);
-          const fx = muzzle.x + (aimTarget.x - muzzle.x) * u + pxPerp * wobble;
-          const fy = muzzle.y + (aimTarget.y - muzzle.y) * u + pyPerp * wobble;
-          const fz = muzzle.z + (aimTarget.z - muzzle.z) * u + Math.sin(u * Math.PI) * 0.14;
-          const fp = project(fx, fy, fz);
-          const sizePx = (7 + u * 26) * env;
-          const alpha = env * (1 - Math.pow(u, 2.4) * 0.45);
-          const col = u < 0.24 ? `rgba(255,250,214,${alpha.toFixed(2)})`
-            : (u < 0.52 ? `rgba(255,204,68,${(alpha * 0.94).toFixed(2)})`
-            : (u < 0.80 ? `rgba(255,104,32,${(alpha * 0.88).toFixed(2)})`
-            : `rgba(196,46,24,${(alpha * 0.72).toFixed(2)})`));
-          pushDraw(fp.vz - 1.0 - u * 0.4, () => {
-            pxRect(fp.x - sizePx * 0.5, fp.y - sizePx * 0.5, sizePx, sizePx, col);
-          });
-        }
-
-        // Swirling sparks & embers around target
-        for (const em of breathEmbers) {
-          const eu = ((em.phase + t * 1.9) % 1);
-          const ex = aimTarget.x + pxPerp * em.spread * 2.4 + Math.cos(eu * 9 + em.phase * 6) * 0.35;
-          const ey = aimTarget.y + pyPerp * em.spread * 2.4 + Math.sin(eu * 9 + em.phase * 6) * 0.35;
-          const ez = 0.18 + eu * 1.25 * em.lift;
-          const ep = project(ex, ey, ez);
-          pushDraw(ep.vz - 1.5, () => pxRect(ep.x, ep.y, em.sz, em.sz, `rgba(255,${Math.round(220 - eu * 140)},64,${((1 - eu) * env).toFixed(2)})`));
-        }
-      }
-
-      if (hitDt >= 0.16) queuePopup(tx, ty, 0.56, '-4', '#ff8e3c', clamp01((hitDt - 0.16) / 0.82));
-      phaseTag.textContent = t < t1 ? '龙牌高抬转向' : (t < t2 ? '微昂吸气聚焰' : (breathing ? '喷吐 3D 像素火焰锥流!' : '收焰回落归正'));
-      flushQueue();
-      return TOTAL;
-    }
-
-    function updateUI() {
-      document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
-      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
-      const notes = {
-        light:  '轻击（1–2 伤）：轻抬转向 → 0.06s 极短减速 → 迅捷轻碰 + 轻度后仰回弹',
-        medium: '中击（3–5 伤）：升起转向 → 0.11s 短蓄力 → 直砸定帧与重心吃劲阻尼回弹',
-        heavy:  '重击（6+ 伤）：高抬锁定 → 0.17s 扎实蓄力 → 长定帧 + 双层冲击波 + 深幅受击回弹',
-        shield: '0 伤破盾：撞碎浮空单层金盾护板并显示「格挡」，防守方 0 伤不退',
-        ranged: '远程激光：升起转向瞄准 → 牌首聚焦 → 射出三层像素激光束 + 重心吃劲回弹',
-        dragon: '龙息喷焰：高抬微昂吸气 → 压低牌首喷出连绵 3D 火焰锥流（白金芯→金黄→橘红尾焰）与地面火光'
-      };
-      hudTag.textContent = notes[mode] || notes.medium;
+      const pos = project(gx, gy, gz + easeOutCubic(p) * (big ? 0.85 : 0.65)), a = p < 0.72 ? 1 : 1 - (p - 0.72) / 0.28;
+      ctx.save(); ctx.globalAlpha = clamp01(a);
+      const x = Math.round(pos.x), y = Math.round(pos.y), bw = big ? 30 : 22, bh = big ? 17 : 13;
+      pxRect(x-bw/2, y-bh/2, bw, bh, 'rgba(16,18,22,0.88)');
+      ctx.strokeStyle = color; ctx.lineWidth = big ? 1.5 : 1; ctx.strokeRect(x-bw/2, y-bh/2, bw, bh);
+      ctx.fillStyle = color; ctx.font = big ? 'bold 12px monospace' : 'bold 10px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(text, x, y + 0.5); ctx.restore();
     }
 
     function render(now) {
-      const dt = Math.min(0.05, (now - lastNow) / 1000);
-      lastNow = now;
+      const dt = Math.min(0.05, (now - lastNow) / 1000); lastNow = now;
       simTime += dt * host.timeScale;
+      const cfg = TIERS[mode] || TIERS.medium;
+      const isRanged = cfg.kind === 'ranged', isDragon = cfg.kind === 'dragon', isHeavy = mode === 'heavy', isShield = mode === 'shield';
+      const T_REST = 0.80;
+      const TOTAL = isRanged ? (cfg.tLift+cfg.tHold+cfg.tBeam+cfg.tRet+T_REST) : (isDragon ? (cfg.tLift+cfg.tHold+cfg.tBreath+cfg.tRet+T_REST) : (cfg.tLift+cfg.tHold+cfg.tLunge+cfg.tStop+cfg.tRet+T_REST));
+      if (host.autoLoop && simTime > TOTAL) simTime = 0;
+      const elapsed = simTime;
+
+      let aX = ATK_HOME.x, aY = ATK_HOME.y, aZ = 0.14, aPitch = 0, aYaw = 0, aFlash = 0;
+      let dX = DEF_HOME.x, dY = DEF_HOME.y, dZ = 0.14, dPitch = 0, dFlash = 0;
+      let impactP = -1, shake = 0, shieldAlive = isShield, shieldFlash = 0, muzzleGlow = 0, beamP = -1, breathP = -1, breathSweep = 0;
+
+      if (isDragon) {
+        const t1 = cfg.tLift, t2 = t1 + cfg.tHold, t3 = t2 + cfg.tBreath;
+        if (elapsed < t1) { const u = easeOutCubic(elapsed / cfg.tLift); aZ = 0.14 + (cfg.liftZ - 0.14) * u; aYaw = AIM_YAW * u; aPitch = cfg.pitchInhale * u; phaseTag.textContent = '龙息喷焰 · 昂首瞄准'; }
+        else if (elapsed < t2) { const u = easeOutCubic((elapsed - t1) / cfg.tHold); aX = ATK_HOME.x - DIR_X*0.08*u; aY = ATK_HOME.y - DIR_Y*0.08*u; aZ = cfg.liftZ + 0.05*u; aYaw = AIM_YAW; aPitch = cfg.pitchInhale + 0.04*u; muzzleGlow = u; phaseTag.textContent = '龙息喷焰 · 吸气'; }
+        else if (elapsed < t3) {
+          const u = (elapsed - t2) / cfg.tBreath; breathP = u; breathSweep = Math.sin((u - 0.5) * Math.PI) * 0.11;
+          const push = Math.sin(Math.min(1, u * 1.4) * Math.PI) * 0.14;
+          aX = ATK_HOME.x - DIR_X*(0.08+push); aY = ATK_HOME.y - DIR_Y*(0.08+push); aZ = cfg.liftZ + 0.05*(1 - Math.min(1, u*3)); aYaw = AIM_YAW + breathSweep;
+          const ptT = easeOutCubic(clamp01(u / 0.18)); aPitch = (cfg.pitchInhale+0.04)*(1-ptT) + cfg.pitchBreath*ptT;
+          muzzleGlow = u < 0.82 ? 1.0 : (1 - (u - 0.82) / 0.18);
+          if (u >= 0.18) { impactP = clamp01((u - 0.18) / 0.82); const env = Math.sin(impactP * Math.PI); shake = cfg.shake * env * 0.65; const k = env * cfg.knock; dX = DEF_HOME.x + DIR_X*k; dY = DEF_HOME.y + DIR_Y*k; dZ = 0.14 + Math.max(0, k*0.25); dPitch = -k*0.55; dFlash = env*0.62; }
+          phaseTag.textContent = '龙息喷焰 · 喷吐!';
+        } else {
+          const u = clamp01((elapsed - t3) / cfg.tRet), e = easeInOutQuad(u); breathP = 1 + u;
+          aX = ATK_HOME.x - DIR_X*0.08*(1-e); aY = ATK_HOME.y - DIR_Y*0.08*(1-e); aZ = cfg.liftZ*(1-e) + 0.14*e; aYaw = (AIM_YAW+0.11)*(1-e); aPitch = cfg.pitchBreath*(1-e);
+          impactP = clamp01(0.85 + u*0.45); phaseTag.textContent = u < 1 ? '龙息喷焰 · 收焰回落' : '龙息喷焰';
+        }
+      } else if (isRanged) {
+        const t1 = cfg.tLift, t2 = t1 + cfg.tHold, t3 = t2 + cfg.tBeam;
+        if (elapsed < t1) { const u = easeOutCubic(elapsed / cfg.tLift); aZ = 0.14 + (cfg.liftZ - 0.14) * u; aYaw = AIM_YAW * u; aPitch = cfg.pitchAim * u; phaseTag.textContent = '远程激光 · 升起瞄准'; }
+        else if (elapsed < t2) { const u = (elapsed - t1) / cfg.tHold; aZ = cfg.liftZ + Math.sin(u*Math.PI)*0.03; aYaw = AIM_YAW; aPitch = cfg.pitchAim; muzzleGlow = easeOutCubic(u); phaseTag.textContent = '远程激光 · 锁定'; }
+        else if (elapsed < t3) {
+          const u = (elapsed - t2) / cfg.tBeam; beamP = u; const rec = Math.sin(Math.min(1, u*3.5)*Math.PI)*0.10;
+          aX = ATK_HOME.x - DIR_X*rec; aY = ATK_HOME.y - DIR_Y*rec; aZ = cfg.liftZ; aYaw = AIM_YAW; aPitch = cfg.pitchAim + rec*0.6; muzzleGlow = 1 - u*0.7;
+          if (u >= 0.14) { impactP = clamp01((u - 0.14) / 0.86); if (impactP < 0.35) shake = (1 - impactP/0.35)*cfg.shake; const k = Math.sin(impactP*Math.PI)*Math.exp(-impactP*1.8)*cfg.knock; dX = DEF_HOME.x + DIR_X*k; dY = DEF_HOME.y + DIR_Y*k; dZ = 0.14 + Math.max(0, k*0.35); dPitch = -k*0.8; dFlash = Math.max(0, 1 - impactP*2.8); }
+          phaseTag.textContent = '远程激光 · 发射!';
+        } else {
+          const u = clamp01((elapsed - t3) / cfg.tRet), e = easeInOutQuad(u);
+          aZ = cfg.liftZ*(1-e) + 0.14*e; aYaw = AIM_YAW*(1-e); aPitch = cfg.pitchAim*(1-e); impactP = clamp01(0.86 + u*0.5);
+          phaseTag.textContent = u < 1 ? '远程激光 · 回落' : '远程激光';
+        }
+      } else {
+        const t1 = cfg.tLift, t2 = t1 + cfg.tHold, t3 = t2 + cfg.tLunge, t4 = t3 + cfg.tStop;
+        const slamX = DEF_HOME.x - DIR_X * 0.78, slamY = DEF_HOME.y - DIR_Y * 0.78;
+        if (elapsed < t1) { const u = easeOutCubic(elapsed / cfg.tLift); aX = ATK_HOME.x - DIR_X*cfg.pull*u; aY = ATK_HOME.y - DIR_Y*cfg.pull*u; aZ = 0.14 + (cfg.liftZ - 0.14)*u; aYaw = AIM_YAW*u; aPitch = cfg.pitchLift*u; phaseTag.textContent = `${cfg.label} · 升起瞄准`; }
+        else if (elapsed < t2) { const u = easeOutCubic((elapsed - t1) / cfg.tHold); aX = ATK_HOME.x - DIR_X*(cfg.pull+cfg.drift*u); aY = ATK_HOME.y - DIR_Y*(cfg.pull+cfg.drift*u); aZ = cfg.liftZ + 0.03*u; aYaw = AIM_YAW; aPitch = cfg.pitchLift + 0.04*u; phaseTag.textContent = `${cfg.label} · 短蓄力`; }
+        else if (elapsed < t3) { const u = easeInCubic((elapsed - t2) / cfg.tLunge), sX = ATK_HOME.x - DIR_X*(cfg.pull+cfg.drift), sY = ATK_HOME.y - DIR_Y*(cfg.pull+cfg.drift), sZ = cfg.liftZ + 0.03; aX = sX + (slamX-sX)*u; aY = sY + (slamY-sY)*u; aZ = sZ + (0.24-sZ)*u; aYaw = AIM_YAW; aPitch = (cfg.pitchLift+0.04)*(1-u) - 0.28*u; phaseTag.textContent = `${cfg.label} · 撞击!`; }
+        else if (elapsed < t4) { aX = slamX; aY = slamY; aZ = 0.24; aYaw = AIM_YAW; aPitch = -0.28; aFlash = isShield ? 0.18 : 0.65; dFlash = isShield ? 0.12 : 0.94; shieldFlash = 1.0; shake = cfg.shake; impactP = 0.03; phaseTag.textContent = `${cfg.label} · 定帧`; }
+        else {
+          const u = clamp01((elapsed - t4) / cfg.tRet); impactP = u; if (u < 0.30) shake = (1 - u/0.30)*cfg.shake*0.72;
+          const rE = easeOutCubic(u); aX = slamX + (ATK_HOME.x - slamX)*rE; aY = slamY + (ATK_HOME.y - slamY)*rE; aZ = 0.24*(1-rE) + 0.14*rE + Math.sin(u*Math.PI)*(isHeavy?0.42:0.28); aYaw = AIM_YAW*(1-rE); aPitch = -0.28*(1-rE); aFlash = Math.max(0, 1-u*4)*(isShield?0:0.45);
+          const k = Math.sin(u*Math.PI)*Math.exp(-u*1.8)*cfg.knock; dX = DEF_HOME.x + DIR_X*k; dY = DEF_HOME.y + DIR_Y*k; dZ = 0.14 + Math.max(0, k*0.40); dPitch = -k*0.85; dFlash = isShield ? 0 : Math.max(0, 1-u*3.6);
+          if (isShield) shieldAlive = false;
+          phaseTag.textContent = u < 1 ? `${cfg.label} · 回位` : cfg.label;
+        }
+      }
+
+      cam.state.shakeX = shake * Math.sin(elapsed * 125);
+      cam.state.shakeY = shake * Math.cos(elapsed * 150);
       cam.update();
       ctx.clearRect(0, 0, W, H);
-      let total = 1.5;
-      if (mode === 'ranged') total = renderRanged(simTime);
-      else if (mode === 'dragon') total = renderDragon(simTime);
-      else total = renderMelee(simTime);
-      if (host.autoLoop && simTime > total) simTime = 0;
+      drawBoard();
+
+      const defHpAfter = impactP >= 0 ? cfg.defHp1 : cfg.defHp0;
+      const atkHpAfter = (!isRanged && !isDragon && impactP >= 0) ? '4' : '6';
+
+      if (isDragon && breathP >= 0 && breathP < 1.15) {
+        const glowEnv = breathP < 1 ? Math.sin(Math.min(1, breathP) * Math.PI) : Math.max(0, 1 - (breathP - 1) * 6);
+        const midPos = project((ATK_HOME.x+DEF_HOME.x)*0.55, (ATK_HOME.y+DEF_HOME.y)*0.55, 0.03);
+        const g = ctx.createRadialGradient(midPos.x, midPos.y, 4, midPos.x, midPos.y, 76);
+        g.addColorStop(0, `rgba(255,132,36,${(glowEnv*0.34).toFixed(2)})`); g.addColorStop(1, 'rgba(255,80,20,0)');
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(midPos.x, midPos.y, 76, 0, Math.PI * 2); ctx.fill();
+      }
+
+      const cards = [
+        { vz: project(dX, dY, dZ).vz, fn: () => { drawCard3D({ gx: dX, gy: dY, gz: dZ, pitchX: dPitch, yawZ: 0, art: '#334d63', atk: '2', hp: defHpAfter, isEnemy: true, flash: dFlash, flashColor: isRanged ? '170,248,255' : (isDragon ? '255,154,68' : '255,250,235') }); if (shieldAlive) drawFloatingShieldPlate(dX, dY, shieldFlash); } },
+        { vz: project(aX, aY, aZ).vz, fn: () => drawCard3D({ gx: aX, gy: aY, gz: aZ, pitchX: aPitch, yawZ: aYaw, art: isRanged ? '#294b5e' : (isDragon ? '#7c241c' : '#6b2830'), atk: cfg.atk, hp: atkHpAfter, isEnemy: false, flash: aFlash }) }
+      ];
+      cards.sort((a, b) => b.vz - a.vz);
+      for (const c of cards) c.fn();
+
+      if (isDragon) {
+        const muzzleW = cardLocalToWorld(aX, aY, aZ, aPitch, aYaw, 0, 0.52, 0.05), mPos = project(muzzleW.x, muzzleW.y, muzzleW.z);
+        if (muzzleGlow > 0.05) { ctx.fillStyle = `rgba(255,168,52,${(muzzleGlow*0.62).toFixed(2)})`; ctx.beginPath(); ctx.arc(Math.round(mPos.x), Math.round(mPos.y), 3 + muzzleGlow * 6, 0, Math.PI * 2); ctx.fill(); pxRect(mPos.x-2, mPos.y-2, 4, 4, '#fff7d6'); }
+        if (breathP >= 0 && breathP < 1.35) {
+          const sDX = -Math.sin(AIM_YAW + breathSweep), sDY = Math.cos(AIM_YAW + breathSweep), pX = -sDY, pY = sDX;
+          if (breathP < 0.92) {
+            const jL = Math.min(1, breathP / 0.16) * 0.85, fade = breathP < 0.78 ? 1 : (1 - (breathP - 0.78) / 0.14);
+            const jEnd = project(muzzleW.x + sDX*DIST*0.42*jL, muzzleW.y + sDY*DIST*0.42*jL, muzzleW.z*(1-0.35*jL) + 0.24*0.35*jL);
+            ctx.strokeStyle = `rgba(255,224,118,${(fade*0.65).toFixed(2)})`; ctx.lineWidth = 5 * fade; ctx.lineCap = 'round';
+            ctx.beginPath(); ctx.moveTo(mPos.x, mPos.y); ctx.lineTo(jEnd.x, jEnd.y); ctx.stroke();
+            ctx.strokeStyle = `rgba(255,252,232,${(fade*0.92).toFixed(2)})`; ctx.lineWidth = 2 * fade; ctx.stroke();
+          }
+          for (const pf of flamePuffs) {
+            const rawT = breathP * 2.15 * pf.spd + pf.phase, emitTime = breathP - (rawT % 1) / (2.15 * pf.spd);
+            if (emitTime < 0 || emitTime > 0.88) continue;
+            const t = rawT % 1, travel = t * (DIST * 1.10), coneW = (0.08 + t*t*0.78) * pf.spread;
+            const wz = Math.max(0.08, muzzleW.z*(1-t) + 0.26*t + Math.sin(t*Math.PI)*0.14 + pf.zOff*t + (t>0.7?(t-0.7)*0.55:0));
+            const p2 = project(muzzleW.x + sDX*travel + pX*coneW, muzzleW.y + sDY*travel + pY*coneW, wz);
+            const sz = pf.sz*(0.65+t*1.35)*(1-Math.max(0,t-0.75)*2.2), al = t<0.12?t/0.12:(t<0.72?0.92:(1-t)/0.28);
+            if (sz < 1 || al <= 0.03) continue;
+            let col = t<0.18?`rgba(255,250,210,${al.toFixed(2)})`:(t<0.42?`rgba(255,204,68,${al.toFixed(2)})`:(t<0.70?`rgba(255,114,34,${al.toFixed(2)})`:(t<0.88?`rgba(208,48,28,${(al*0.88).toFixed(2)})`:`rgba(74,42,42,${(al*0.7).toFixed(2)})`)));
+            pxRect(p2.x - sz*0.5, p2.y - sz*0.5, sz, sz, col);
+          }
+        }
+      }
+
+      if (isRanged) {
+        const muzzleW = cardLocalToWorld(aX, aY, aZ, aPitch, aYaw, 0, 0.50, 0.04), mPos = project(muzzleW.x, muzzleW.y, muzzleW.z), tPos = project(dX, dY, dZ + 0.10);
+        if (muzzleGlow > 0.05) { ctx.fillStyle = `rgba(110,240,255,${(muzzleGlow*0.65).toFixed(2)})`; ctx.beginPath(); ctx.arc(Math.round(mPos.x), Math.round(mPos.y), 3 + muzzleGlow * 4.5, 0, Math.PI * 2); ctx.fill(); pxRect(mPos.x-1.5, mPos.y-1.5, 3, 3, '#fff'); }
+        if (beamP >= 0 && beamP < 1) {
+          const headT = clamp01(beamP / 0.14), fade = beamP < 0.72 ? 1 : 1 - (beamP - 0.72) / 0.28;
+          const bx = mPos.x + (tPos.x - mPos.x) * headT, by = mPos.y + (tPos.y - mPos.y) * headT;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = `rgba(72,224,248,${(fade*0.45).toFixed(2)})`; ctx.lineWidth = Math.max(1, 8 * fade); ctx.beginPath(); ctx.moveTo(mPos.x, mPos.y); ctx.lineTo(bx, by); ctx.stroke();
+          ctx.strokeStyle = `rgba(150,248,255,${(fade*0.85).toFixed(2)})`; ctx.lineWidth = Math.max(1, 4 * fade); ctx.stroke();
+          ctx.strokeStyle = `rgba(255,255,255,${fade.toFixed(2)})`; ctx.lineWidth = Math.max(1, 1.8 * fade); ctx.stroke();
+        }
+      }
+
+      if (impactP >= 0 && impactP < 0.94) {
+        const hitX = (isRanged || isDragon) ? DEF_HOME.x : (DEF_HOME.x - DIR_X * 0.35), hitY = (isRanged || isDragon) ? DEF_HOME.y : (DEF_HOME.y - DIR_Y * 0.35);
+        const hitPos = project(hitX, hitY, 0.28), a = 1 - impactP, r = 6 + easeOutCubic(impactP) * cfg.ringR;
+        if (!isDragon) {
+          const rF = isRanged?`rgba(88,236,255,${(a*0.28).toFixed(2)})`:(isShield?`rgba(255,220,96,${(a*0.28).toFixed(2)})`:(isHeavy?`rgba(255,82,42,${(a*0.34).toFixed(2)})`:`rgba(255,150,62,${(a*0.24).toFixed(2)})`));
+          const rR = isRanged?`rgba(204,252,255,${a.toFixed(2)})`:(isShield?`rgba(255,240,160,${a.toFixed(2)})`:`rgba(255,240,185,${a.toFixed(2)})`);
+          drawPoly([{x:hitPos.x,y:hitPos.y-r*0.65},{x:hitPos.x+r,y:hitPos.y},{x:hitPos.x,y:hitPos.y+r*0.65},{x:hitPos.x-r,y:hitPos.y}], rF, rR, isHeavy ? 2.2 : 1.5);
+        }
+        if (cfg.doubleWave && impactP > 0.12) {
+          const u2 = clamp01((impactP - 0.12) / 0.88), r2 = 8 + easeOutCubic(u2) * (cfg.ringR * 1.45);
+          drawPoly([{x:hitPos.x,y:hitPos.y-r2*0.65},{x:hitPos.x+r2,y:hitPos.y},{x:hitPos.x,y:hitPos.y+r2*0.65},{x:hitPos.x-r2,y:hitPos.y}], null, `rgba(255,180,96,${((1-u2)*0.85).toFixed(2)})`, 1.6);
+        }
+        if (!isRanged && !isDragon && impactP < 0.30) {
+          const sl = (isHeavy ? 26 : (mode === 'light' ? 12 : 18)) * (1 - impactP * 2);
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = isHeavy ? 2.6 : 1.8;
+          ctx.beginPath(); ctx.moveTo(hitPos.x-sl, hitPos.y-sl*0.5); ctx.lineTo(hitPos.x+sl, hitPos.y+sl*0.5); ctx.moveTo(hitPos.x-sl*0.6, hitPos.y+sl*0.6); ctx.lineTo(hitPos.x+sl*0.6, hitPos.y-sl*0.6); ctx.stroke();
+        }
+        for (const sp of sparks.slice(0, cfg.sparkCount)) {
+          const spread = isHeavy ? 1.3 : (isDragon ? 1.15 : 0.9);
+          const p3 = project(hitX + Math.cos(sp.a)*impactP*spread*sp.spd, hitY + Math.sin(sp.a)*impactP*spread*sp.spd, 0.28 + impactP*(isDragon?0.95:0.72)*sp.vz - impactP*impactP*(isDragon?0.25:0.48));
+          const col = isRanged?`rgba(120,245,255,${a.toFixed(2)})`:(isShield?`rgba(255,224,108,${a.toFixed(2)})`:`rgba(255,${Math.round(230-impactP*150)},70,${a.toFixed(2)})`);
+          pxRect(p3.x, p3.y, sp.sz, sp.sz, col);
+        }
+        const dmgCol = isRanged ? '#78f2ff' : (isDragon ? '#ff9442' : (isShield ? '#ffe588' : (isHeavy ? '#ff4444' : '#ff7666')));
+        drawFloatingDmg(DEF_HOME.x, DEF_HOME.y, 0.44, cfg.dmgText, dmgCol, impactP, isHeavy || isDragon);
+        if (!isRanged && !isDragon) drawFloatingDmg(ATK_HOME.x, ATK_HOME.y, 0.40, '-2', '#ff8566', impactP, false);
+      }
+
       camTag.textContent = cam.hudText(host.timeScale, host.gravity);
       requestAnimationFrame(render);
     }
 
-    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateUI(); }));
-    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateUI(); });
-    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateUI(); });
-    updateUI();
+    function updateButtons() {
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
+      document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
+      hudTag.textContent = (TIERS[mode] || TIERS.medium).desc;
+    }
+    document.querySelectorAll('.mode-btn').forEach(b => b.addEventListener('click', () => { mode = b.dataset.mode; simTime = 0; updateButtons(); }));
+    document.getElementById('btn-play').addEventListener('click', () => { host.autoLoop = false; simTime = 0; updateButtons(); });
+    document.getElementById('btn-loop').addEventListener('click', () => { host.autoLoop = !host.autoLoop; updateButtons(); });
+    updateButtons();
     requestAnimationFrame(render);
   </script>
 </body>

@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Passwatch · 核心词条特效 3D 预览</title>
+  <title>Passwatch · 核心词条 3D 预览</title>
   <script src="stage_runtime.js"></script>
 </head>
 <body>
   <div class="pw-wrap">
     <div class="pw-bar">
       <div class="pw-grp">
-        <button data-mode="lifesteal" class="mode-btn">吸血回流 (Lifesteal)</button>
-        <button data-mode="reborn" class="mode-btn">复生全息重构 (Reborn)</button>
-        <button data-mode="poison" class="mode-btn">剧毒即死 (Poison)</button>
-        <button data-mode="silence" class="mode-btn">沉默 / 封言令 (Silence)</button>
+        <button data-mode="lifesteal" class="mode-btn">🩸 吸血回流</button>
+        <button data-mode="reborn" class="mode-btn">✦ 复生全息重构</button>
+        <button data-mode="poison" class="mode-btn">☠ 剧毒即死</button>
+        <button data-mode="silence" class="mode-btn">⊘ 沉默 / 封言令</button>
       </div>
       <div class="pw-grp">
         <button id="btn-play">▶ 重播</button>
@@ -24,7 +24,7 @@
     <div class="pw-stage">
       <canvas id="stage" width="480" height="360" class="pixel-canvas"></canvas>
       <div id="hud-tag" class="pw-hud pw-hud-tl"></div>
-      <div id="phase-tag" class="pw-hud pw-hud-tr">READY</div>
+      <div id="phase-tag" class="pw-hud pw-hud-tr">LIFESTEAL</div>
       <div id="cam-tag" class="pw-hud pw-hud-bl"></div>
     </div>
   </div>
@@ -37,7 +37,9 @@
     const phaseTag = document.getElementById('phase-tag');
     const camTag = document.getElementById('cam-tag');
 
-    let simTime = 0, lastNow = performance.now();
+    let simTime = 0;
+    let lastNow = performance.now();
+
     const host = PasswatchStage.createHostBridge({
       onTune: () => updateUI(),
       onReplay: () => { simTime = 0; },
@@ -46,26 +48,16 @@
 
     let mode = host.params.mode || 'lifesteal';
     const cam = PasswatchStage.createOrbitCamera(canvas, {
-      yaw: -0.34, pitch: 0.65, dist: 6.5, targetZ: 0.24, fovScale: 1.40, centerY: 0.56,
+      yaw: -0.28, pitch: 0.72, dist: 6.4, targetZ: 0.16, fovScale: 1.38, centerY: 0.54,
       onClick: () => { simTime = 0; }
     });
-    host.onCamOffset = (dy, dp) => cam.setOffsetDeg(dy, dp);
 
     function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
     function clamp01(x) { return clamp(x, 0, 1); }
     function easeOutCubic(x) { return 1 - Math.pow(1 - x, 3); }
-    function easeInCubic(x) { return x * x * x; }
     function easeInOutQuad(x) { return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2; }
+    function easeOutBack(x) { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); }
     function project(x, y, z) { return cam.project(x, y, z); }
-
-    function bezier3(p0, p1, p2, p3, u) {
-      const m = 1 - u;
-      return {
-        x: m*m*m*p0.x + 3*m*m*u*p1.x + 3*m*u*u*p2.x + u*u*u*p3.x,
-        y: m*m*m*p0.y + 3*m*m*u*p1.y + 3*m*u*u*p2.y + u*u*u*p3.y,
-        z: m*m*m*p0.z + 3*m*m*u*p1.z + 3*m*u*u*p2.z + u*u*u*p3.z
-      };
-    }
 
     function drawPoly(pts, fill, stroke, lw = 1) {
       ctx.beginPath();
@@ -83,14 +75,17 @@
     }
     function shadeHex(hex, factor) {
       const n = parseInt(hex.slice(1), 16);
-      return `rgb(${clamp(Math.round(((n >> 16) & 255) * factor), 0, 255)},${clamp(Math.round(((n >> 8) & 255) * factor), 0, 255)},${clamp(Math.round((n & 255) * factor), 0, 255)})`;
+      const r = clamp(Math.round(((n >> 16) & 255) * factor), 0, 255);
+      const g = clamp(Math.round(((n >> 8) & 255) * factor), 0, 255);
+      const b = clamp(Math.round((n & 255) * factor), 0, 255);
+      return `rgb(${r},${g},${b})`;
     }
 
     let drawQueue = [];
     function pushDraw(depth, fn) { drawQueue.push({ depth, fn }); }
     function flushQueue() {
       drawQueue.sort((a, b) => b.depth - a.depth);
-      for (const it of drawQueue) it.fn();
+      for (const item of drawQueue) item.fn();
       drawQueue = [];
     }
 
@@ -123,10 +118,8 @@
       for (const tl of tiles) {
         const hw = 0.57, hh = 0.64;
         const q = [
-          project(tl.cx - hw, tl.cy - hh, 0),
-          project(tl.cx + hw, tl.cy - hh, 0),
-          project(tl.cx + hw, tl.cy + hh, 0),
-          project(tl.cx - hw, tl.cy + hh, 0)
+          project(tl.cx - hw, tl.cy - hh, 0), project(tl.cx + hw, tl.cy - hh, 0),
+          project(tl.cx + hw, tl.cy + hh, 0), project(tl.cx - hw, tl.cy + hh, 0)
         ];
         drawPoly(q, (tl.r + tl.c) % 2 === 0 ? '#404e5a' : '#394652', '#263038', 1);
         for (const g of glows) {
@@ -139,113 +132,114 @@
       const {
         gx, gy, gz = 0.14, pitchX = 0, rollY = 0, yawZ = 0,
         art = '#334d63', frameCol = '#c79b44', rimCol = '#f7df94',
-        atk = '4', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
-        flash = 0, flashCol = '255,244,210', clipBottom = 0, clipTop = 1,
-        holoScan = 0, poisonVeins = 0, silenced = false, hasShield = false
+        atk = '3', hp = '5', atkCol = '#cf7e22', hpCol = '#bf373f',
+        flash = 0, flashCol = '255,244,210', tintCol = null,
+        clipFrac = 1, holoScan = 0, desat = 0, alpha = 1
       } = opts;
-      if (clipTop - clipBottom <= 0.01) return;
       const hw = 0.45, hh = 0.55, ht = 0.068;
+      const minY = -hh, maxY = -hh + clamp01(clipFrac) * (hh * 2);
+      if (maxY <= minY + 0.015) return;
+
       const cx = Math.cos(pitchX), sx = Math.sin(pitchX);
-      const cy = Math.cos(rollY), sy = Math.sin(rollY);
-      const cz = Math.cos(yawZ), sz = Math.sin(yawZ);
+      const cy = Math.cos(rollY),  sy = Math.sin(rollY);
+      const cz = Math.cos(yawZ),   sz = Math.sin(yawZ);
       const rot = (lx, ly, lz) => {
         const y1 = ly * cx - lz * sx, z1 = ly * sx + lz * cx;
         const x2 = lx * cy + z1 * sy, z2 = -lx * sy + z1 * cy;
         return { x: x2 * cz - y1 * sz, y: x2 * sz + y1 * cz, z: z2 };
       };
-      const wpt = (lx, ly, lz) => {
-        const r = rot(lx, ly, lz);
-        return { x: gx + r.x, y: gy + r.y, z: Math.max(0.01, gz + r.z) };
-      };
+      const wpt = (lx, ly, lz) => { const r = rot(lx, ly, lz); return { x: gx + r.x, y: gy + r.y, z: Math.max(0.01, gz + r.z) }; };
       const ppt = (lx, ly, lz) => { const w = wpt(lx, ly, lz); return project(w.x, w.y, w.z); };
 
-      const y0 = -hh + 2 * hh * clipBottom;
-      const y1 = -hh + 2 * hh * clipTop;
-      const shA = clamp01(0.44 - (gz - 0.14) * 0.16);
-      const shS = Math.max(0.60, 1.0 - Math.max(0, gz - 0.14) * 0.12);
+      const shA = clamp01((0.42 - (gz - 0.14) * 0.12) * alpha);
+      const shS = Math.max(0.55, 1 - Math.max(0, gz - 0.14) * 0.10);
       pushDraw(project(gx, gy, 0.01).vz + 10, () => {
         drawPoly([
-          project(gx - hw * shS, gy - hh * shS, 0.01),
-          project(gx + hw * shS, gy - hh * shS, 0.01),
-          project(gx + hw * shS, gy + hh * shS, 0.01),
-          project(gx - hw * shS, gy + hh * shS, 0.01)
+          project(gx - hw * shS, gy - hh * shS, 0.01), project(gx + hw * shS, gy - hh * shS, 0.01),
+          project(gx + hw * shS, gy + hh * shS, 0.01), project(gx - hw * shS, gy + hh * shS, 0.01),
         ], `rgba(8,12,18,${shA.toFixed(2)})`, null);
       });
 
+      const fCol = desat > 0.5 ? '#7c8085' : frameCol;
+      const rCol = desat > 0.5 ? '#c0c6cc' : rimCol;
+      const aCol = desat > 0.5 ? '#434b54' : art;
+      const brassSide = desat > 0.5 ? '#5b6168' : '#9c732e';
       const lightDir = { x: -0.45, y: -0.50, z: 0.74 };
-      const sideDefs = [
-        { n: [0, -1, 0], verts: [[-hw,y0,-ht],[hw,y0,-ht],[hw,y0,ht],[-hw,y0,ht]], col: '#9c732e' },
-        { n: [0,  1, 0], verts: [[hw,y1,-ht],[-hw,y1,-ht],[-hw,y1,ht],[hw,y1,ht]], col: '#9c732e' },
-        { n: [1,  0, 0], verts: [[hw,y0,-ht],[hw,y1,-ht],[hw,y1,ht],[hw,y0,ht]], col: '#9c732e' },
-        { n: [-1, 0, 0], verts: [[-hw,y1,-ht],[-hw,y0,-ht],[-hw,y0,ht],[-hw,y1,ht]], col: '#9c732e' },
+      const faceDefs = [
+        { name: 'sideB', n: [0,-1,0], verts: [[-hw,minY,-ht],[ hw,minY,-ht],[ hw,minY,ht],[-hw,minY,ht]], col: brassSide },
+        { name: 'sideT', n: [0, 1,0], verts: [[ hw,maxY,-ht],[-hw,maxY,-ht],[-hw,maxY,ht],[ hw,maxY,ht]], col: brassSide },
+        { name: 'sideR', n: [1, 0,0], verts: [[ hw,minY,-ht],[ hw,maxY,-ht],[ hw,maxY,ht],[ hw,minY,ht]], col: brassSide },
+        { name: 'sideL', n: [-1,0,0], verts: [[-hw,maxY,-ht],[-hw,minY,-ht],[-hw,minY,ht],[-hw,maxY,ht]], col: brassSide },
+        { name: 'back',  n: [0, 0,-1], verts: [[-hw,maxY,-ht],[ hw,maxY,-ht],[ hw,minY,-ht],[-hw,minY,-ht]], col: '#9e7833' },
+        { name: 'front', n: [0, 0, 1], verts: [[-hw,minY, ht],[ hw,minY, ht],[ hw,maxY, ht],[-hw,maxY, ht]], col: fCol },
       ];
-      for (const sd of sideDefs) {
-        const wn = rot(sd.n[0], sd.n[1], sd.n[2]);
-        const ws = sd.verts.map(v => wpt(v[0], v[1], v[2]));
-        const mc = { x: (ws[0].x+ws[2].x)*0.5, y: (ws[0].y+ws[2].y)*0.5, z: (ws[0].z+ws[2].z)*0.5 };
+
+      for (const fd of faceDefs) {
+        const wn = rot(fd.n[0], fd.n[1], fd.n[2]);
+        const ws = fd.verts.map(v => wpt(v[0], v[1], v[2]));
+        const mc = { x: (ws[0].x+ws[1].x+ws[2].x+ws[3].x)*0.25, y: (ws[0].y+ws[1].y+ws[2].y+ws[3].y)*0.25, z: (ws[0].z+ws[1].z+ws[2].z+ws[3].z)*0.25 };
         const toCam = { x: cam.state.pos.x - mc.x, y: cam.state.pos.y - mc.y, z: cam.state.pos.z - mc.z };
-        if (wn.x*toCam.x + wn.y*toCam.y + wn.z*toCam.z <= 0) continue;
+        if (wn.x * toCam.x + wn.y * toCam.y + wn.z * toCam.z <= 0) continue;
+
         const pts = ws.map(w => project(w.x, w.y, w.z));
         const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
-        const ndl = clamp(0.62 + 0.45 * (wn.x*lightDir.x + wn.y*lightDir.y + wn.z*lightDir.z), 0.48, 1.12);
-        pushDraw(depth, () => drawPoly(pts, shadeHex(sd.col, ndl), '#473314', 0.9));
-      }
+        const ndl = clamp(0.62 + 0.45 * (wn.x * lightDir.x + wn.y * lightDir.y + wn.z * lightDir.z), 0.48, 1.15);
 
-      const topPts = [ppt(-hw,y0,ht), ppt(hw,y0,ht), ppt(hw,y1,ht), ppt(-hw,y1,ht)];
-      const topDepth = (topPts[0].vz + topPts[1].vz + topPts[2].vz + topPts[3].vz) * 0.25;
-      pushDraw(topDepth, () => {
-        drawPoly(topPts, frameCol, rimCol, 1.5);
-        const ay0 = Math.max(-hh*0.82, y0), ay1 = Math.min(hh*0.82, y1);
-        if (ay1 > ay0 + 0.02) {
-          drawPoly([ppt(-hw*0.80,ay0,ht+0.008), ppt(hw*0.80,ay0,ht+0.008), ppt(hw*0.80,ay1,ht+0.008), ppt(-hw*0.80,ay1,ht+0.008)], art, '#5c431d', 1);
-        }
-        if (atk !== '' && clipBottom < 0.25) {
-          const bl = ppt(-hw*0.67, -hh*0.67, ht+0.02);
-          const br = ppt( hw*0.67, -hh*0.67, ht+0.02);
-          pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
-          pxRect(br.x - 7, br.y - 7, 14, 14, hpCol);
-          ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
-          ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
-        }
-
-        if (poisonVeins > 0.02) {
-          const p0 = ppt(0, 0, ht+0.02);
-          const p1 = ppt(-hw*0.72, -hh*0.74, ht+0.02);
-          const p2 = ppt(hw*0.74, hh*0.72, ht+0.02);
-          const p3 = ppt(-hw*0.68, hh*0.76, ht+0.02);
-          ctx.strokeStyle = `rgba(116,255,78,${(poisonVeins * 0.92).toFixed(2)})`; ctx.lineWidth = 2.2;
-          ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p0.x+(p1.x-p0.x)*poisonVeins, p0.y+(p1.y-p0.y)*poisonVeins);
-          ctx.moveTo(p0.x, p0.y); ctx.lineTo(p0.x+(p2.x-p0.x)*poisonVeins, p0.y+(p2.y-p0.y)*poisonVeins);
-          ctx.moveTo(p0.x, p0.y); ctx.lineTo(p0.x+(p3.x-p0.x)*poisonVeins, p0.y+(p3.y-p0.y)*poisonVeins); ctx.stroke();
-        }
-
-        if (silenced) {
-          drawPoly(topPts, 'rgba(30,36,44,0.34)', null);
-          const sc = ppt(0, 0.05, ht+0.025);
-          ctx.strokeStyle = 'rgba(210,224,238,0.85)'; ctx.lineWidth = 1.6;
-          ctx.beginPath(); ctx.arc(sc.x, sc.y, 10, 0, Math.PI * 2); ctx.moveTo(sc.x - 7, sc.y + 7); ctx.lineTo(sc.x + 7, sc.y - 7); ctx.stroke();
-        }
-
-        if (holoScan > 0.02 && holoScan < 0.98) {
-          const fL = ppt(-hw*1.05, y1, ht+0.02), fR = ppt(hw*1.05, y1, ht+0.02);
-          ctx.strokeStyle = '#6ce8ff'; ctx.lineWidth = 3.5; ctx.beginPath(); ctx.moveTo(fL.x, fL.y); ctx.lineTo(fR.x, fR.y); ctx.stroke();
-          ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5; ctx.stroke();
-        }
-        if (flash > 0.01) drawPoly(topPts, `rgba(${flashCol},${(flash * 0.85).toFixed(2)})`, null);
-      });
-
-      if (hasShield) {
-        const sz = ht + 0.22;
-        const oct = [[-0.22,-0.44],[0.22,-0.44],[0.40,-0.26],[0.40,0.26],[0.22,0.44],[-0.22,0.44],[-0.40,0.26],[-0.40,-0.26]]
-          .map(([x, y]) => ppt(x, y, sz));
-        pushDraw(topDepth - 0.6, () => drawPoly(oct, 'rgba(255,212,92,0.22)', 'rgba(255,244,186,0.92)', 1.5));
+        pushDraw(depth, () => {
+          ctx.save(); ctx.globalAlpha = clamp01(alpha);
+          if (fd.name === 'front') {
+            drawPoly(pts, shadeHex(fCol, ndl), rCol, 1.4);
+            const iTop = Math.min(maxY - 0.06, hh * 0.82);
+            if (iTop > -hh * 0.82) {
+              drawPoly([
+                ppt(-hw * 0.80, -hh * 0.82, ht + 0.008), ppt(hw * 0.80, -hh * 0.82, ht + 0.008),
+                ppt(hw * 0.80, iTop, ht + 0.008), ppt(-hw * 0.80, iTop, ht + 0.008)
+              ], aCol, '#4a381d', 1);
+              if (iTop > 0.06) {
+                drawPoly([
+                  ppt(-0.18, -0.22, ht + 0.014), ppt(0.18, -0.22, ht + 0.014),
+                  ppt(0.12, Math.min(0.28, iTop - 0.05), ht + 0.014), ppt(-0.12, Math.min(0.28, iTop - 0.05), ht + 0.014)
+                ], desat > 0.5 ? '#5c6670' : '#4d769c', null);
+              }
+            }
+            if (holoScan > 0.01) {
+              drawPoly(pts, `rgba(92,232,245,${(holoScan * 0.24).toFixed(2)})`, `rgba(182,250,255,${(holoScan * 0.85).toFixed(2)})`, 1.4);
+              const fL = ppt(-hw * 1.05, maxY, ht + 0.02), fR = ppt(hw * 1.05, maxY, ht + 0.02);
+              ctx.strokeStyle = '#dcffff'; ctx.lineWidth = 2.6;
+              ctx.beginPath(); ctx.moveTo(fL.x, fL.y); ctx.lineTo(fR.x, fR.y); ctx.stroke();
+            }
+            if (maxY > -hh * 0.45 && atk !== '') {
+              const bl = ppt(-hw * 0.67, -hh * 0.67, ht + 0.02), br = ppt(hw * 0.67, -hh * 0.67, ht + 0.02);
+              pxRect(bl.x - 7, bl.y - 7, 14, 14, atkCol);
+              pxRect(br.x - 7, br.y - 7, 14, 14, hpCol);
+              ctx.fillStyle = '#fff'; ctx.font = 'bold 11px monospace';
+              ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+              ctx.fillText(atk, Math.round(bl.x), Math.round(bl.y + 0.5));
+              ctx.fillText(hp, Math.round(br.x), Math.round(br.y + 0.5));
+            }
+            if (tintCol) drawPoly(pts, tintCol, null);
+            if (flash > 0.01) drawPoly(pts, `rgba(${flashCol},${(flash * 0.84).toFixed(2)})`, null);
+          } else if (fd.name === 'back') {
+            drawPoly(pts, shadeHex('#9e7833', ndl), '#dfbe74', 1.2);
+            drawPoly([
+              ppt(-hw * 0.80, -hh * 0.82, -ht - 0.008), ppt(hw * 0.80, -hh * 0.82, -ht - 0.008),
+              ppt(hw * 0.80,  hh * 0.82, -ht - 0.008), ppt(-hw * 0.80, hh * 0.82, -ht - 0.008)
+            ], '#26303a', '#6e5224', 1);
+            drawPoly([
+              ppt(0, -hh * 0.40, -ht - 0.015), ppt(hw * 0.36, 0, -ht - 0.015),
+              ppt(0,  hh * 0.40, -ht - 0.015), ppt(-hw * 0.36, 0, -ht - 0.015)
+            ], '#b88e3d', '#f4dc92', 1);
+          } else {
+            drawPoly(pts, shadeHex(fd.col, ndl), '#473314', 0.9);
+          }
+          ctx.restore();
+        });
       }
     }
 
     function queuePopup(gx, gy, gz, text, color, p) {
       if (p <= 0 || p >= 1) return;
-      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.62);
+      const pos = project(gx, gy, gz + easeOutCubic(p) * 0.65);
       const a = p < 0.72 ? 1 : (1 - (p - 0.72) / 0.28);
       pushDraw(pos.vz - 5, () => {
         ctx.save(); ctx.globalAlpha = clamp01(a);
@@ -256,254 +250,278 @@
       });
     }
 
-    // 1. Lifesteal Return Arcs (strictly in-place: zero horizontal drift, zero vertical hop)
-    const wisps = Array.from({ length: 7 }, (_, i) => ({
-      delay: i * 0.032,
-      dur: 0.42,
-      arcX: ((i % 2 === 0) ? 1 : -1) * (0.45 + (i % 3) * 0.28),
-      arcZ: 0.85 + (i % 3) * 0.30
-    }));
+    function cubicBez3(p0, p1, p2, p3, t) {
+      const u = 1 - t, tt = t * t, uu = u * u, uuu = uu * u, ttt = tt * t;
+      return {
+        x: uuu * p0.x + 3 * uu * t * p1.x + 3 * u * tt * p2.x + ttt * p3.x,
+        y: uuu * p0.y + 3 * uu * t * p1.y + 3 * u * tt * p2.y + ttt * p3.y,
+        z: uuu * p0.z + 3 * uu * t * p1.z + 3 * u * tt * p2.z + ttt * p3.z,
+      };
+    }
+
+    const lifeOrbs = [
+      { delay: 0.00, arcX: -0.82, arcY:  0.14, peakZ: 1.55, sz: 4 },
+      { delay: 0.035, arcX: 0.88, arcY: -0.12, peakZ: 1.75, sz: 4 },
+      { delay: 0.07, arcX: -0.46, arcY: -0.38, peakZ: 2.05, sz: 3 },
+      { delay: 0.105, arcX: 0.56, arcY:  0.32, peakZ: 1.40, sz: 4 },
+      { delay: 0.14, arcX: -0.98, arcY: -0.24, peakZ: 1.62, sz: 3 },
+      { delay: 0.175, arcX: 0.34, arcY: -0.48, peakZ: 1.92, sz: 3 },
+      { delay: 0.21, arcX: -0.20, arcY:  0.44, peakZ: 1.32, sz: 4 },
+    ];
+    const rebornShards = [
+      { vx: -1.45, vy: -0.82, vz0: 5.6, w: 0.30, h: 0.32, c: '#c79b44' },
+      { vx:  1.38, vy: -0.92, vz0: 6.1, w: 0.28, h: 0.30, c: '#334d63' },
+      { vx: -1.62, vy:  0.74, vz0: 5.1, w: 0.30, h: 0.28, c: '#334d63' },
+      { vx:  1.52, vy:  0.80, vz0: 6.4, w: 0.32, h: 0.30, c: '#c79b44' },
+      { vx: -0.36, vy:  1.50, vz0: 6.6, w: 0.26, h: 0.28, c: '#7c5a26' },
+      { vx:  0.44, vy: -1.42, vz0: 5.4, w: 0.26, h: 0.26, c: '#4b6882' },
+    ];
+    const poisonBubbles = Array.from({ length: 22 }, (_, i) => {
+      const a = (i / 22) * Math.PI * 2 + (i % 3) * 0.21;
+      return { a, r0: 0.08 + (i % 5) * 0.11, spd: 0.55 + (i % 4) * 0.22, vz: 0.55 + (i % 5) * 0.26, sz: (i % 3 === 0) ? 4 : 3, delay: (i % 6) * 0.035 };
+    });
+    const staticDust = Array.from({ length: 26 }, (_, i) => {
+      const a = (i / 26) * Math.PI * 2 + (i % 4) * 0.17;
+      return { a, r0: 0.12 + (i % 5) * 0.14, vx: Math.cos(a) * (0.5 + (i % 3) * 0.26), vy: Math.sin(a) * (0.5 + (i % 3) * 0.26), vz: 0.4 + (i % 4) * 0.28, sz: (i % 3 === 0) ? 4 : 3 };
+    });
 
     function renderLifesteal(t) {
-      const TOTAL = 1.68;
-      const sx = -1.24, sy = -1.38, tx = 1.24, ty = 1.38;
-      const dx = tx - sx, dy = ty - sy, dist = Math.hypot(dx, dy);
-      const ux = dx / dist, uy = dy / dist;
-      const stopX = tx - ux * 0.82, stopY = ty - uy * 0.82;
-      const aimYaw = Math.atan2(dy, dx) - Math.PI * 0.5;
-      const tHit = 0.32;
+      const TOTAL = 2.35;
+      const pAtt = { x: -1.24, y: -0.69 }, pDef = { x: 1.24, y: 0.69 };
+      const ang = Math.atan2(pDef.y - pAtt.y, pDef.x - pAtt.x) - Math.PI / 2;
+      let ax = pAtt.x, ay = pAtt.y, az = 0.14, ayaw = 0;
+      let dx = pDef.x, dy = pDef.y, dz = 0.14;
+      let aFlash = 0, aFlashCol = '255,244,210', dFlash = 0, aHp = '2', dHp = '5';
+      let shake = 0, hitP = -1, healP = -1, dmgPopP = -1, healPopP = -1;
 
-      let ax = sx, ay = sy, az = 0.14, apitch = 0, ayaw = 0;
-      if (t < 0.18) { const u = easeOutCubic(t / 0.18); az = 0.14 + 0.65 * u; ayaw = aimYaw * u; apitch = -0.16 * u; }
-      else if (t < tHit) { const u = easeInCubic((t - 0.18) / 0.14); ax = sx + (stopX - sx) * u; ay = sy + (stopY - sy) * u; az = 0.79 * (1 - u) + 0.24 * u; ayaw = aimYaw; apitch = 0.18; }
-      else if (t < tHit + 0.06) { ax = stopX; ay = stopY; az = 0.24; ayaw = aimYaw; apitch = 0.18; }
-      else if (t < tHit + 0.34) {
-        const u = easeInOutQuad((t - tHit - 0.06) / 0.28);
-        ax = stopX * (1 - u) + sx * u; ay = stopY * (1 - u) + sy * u;
-        az = 0.24 * (1 - u) + 0.14 * u; ayaw = aimYaw * (1 - u); apitch = 0.18 * (1 - u);
+      if (t < 0.24) {
+        const u = easeOutCubic(t / 0.24); az = 0.14 + 0.68 * u; ayaw = ang * u; phaseTag.textContent = '升起转向';
+      } else if (t < 0.36) {
+        const u = (t - 0.24) / 0.12; az = 0.82 - 0.04 * u; ayaw = ang; ax = pAtt.x - 0.14 * u; ay = pAtt.y - 0.08 * u; phaseTag.textContent = '短蓄力';
+      } else if (t < 0.48) {
+        const u = easeInOutQuad((t - 0.36) / 0.12);
+        ax = pAtt.x - 0.14 + (pDef.x - pAtt.x - 0.36) * u; ay = pAtt.y - 0.08 + (pDef.y - pAtt.y - 0.22) * u;
+        az = 0.78 - 0.46 * u; ayaw = ang; phaseTag.textContent = '突进打击';
+      } else if (t < 0.56) {
+        ax = pDef.x - 0.50; ay = pDef.y - 0.30; az = 0.32; ayaw = ang; dFlash = 1.0; dHp = '2'; shake = 3.5; hitP = (t - 0.48) / 0.28; phaseTag.textContent = '命中定帧 · 抽取生命';
+      } else {
+        const rt = t - 0.56, retU = clamp01(rt / 0.28);
+        ax = (pDef.x - 0.50) * (1 - easeOutCubic(retU)) + pAtt.x * easeOutCubic(retU);
+        ay = (pDef.y - 0.30) * (1 - easeOutCubic(retU)) + pAtt.y * easeOutCubic(retU);
+        az = 0.32 * (1 - easeOutCubic(retU)) + 0.14 * easeOutCubic(retU);
+        ayaw = ang * (1 - easeOutCubic(retU));
+        const push = Math.sin(clamp01(rt / 0.26) * Math.PI) * 0.28;
+        dx = pDef.x + push; dy = pDef.y + push * 0.6; dFlash = Math.max(0, 1 - rt / 0.18); dHp = '2';
+        hitP = clamp01((t - 0.48) / 0.32); dmgPopP = clamp01(rt / 0.72);
+        if (rt > 0.44) {
+          healP = clamp01((rt - 0.44) / 0.52); healPopP = clamp01((rt - 0.46) / 0.78); aHp = '5';
+          const pulse = Math.sin(clamp01((rt - 0.44) / 0.30) * Math.PI);
+          az = Math.max(az, 0.14 + pulse * 0.20); aFlash = pulse * 0.72; aFlashCol = '124,255,186';
+          phaseTag.textContent = healP < 1 ? '翠金回复 · +3 HP' : '回流落定';
+        } else phaseTag.textContent = '3D 生命弧流回溯';
       }
 
-      const healT = tHit + 0.10 + 0.42;
-      const healDt = t - healT;
-      // Attacker receives grounded emerald-gold flash on lifesteal absorption (zero vertical hop)
-      const healFlash = healDt >= 0 && healDt < 0.26 ? (1 - healDt / 0.26) * 0.68 : 0;
+      cam.state.shakeX = shake * Math.sin(t * 140); cam.state.shakeY = shake * Math.cos(t * 165);
+      const glows = healP > 0 && healP < 1 ? [{ c: -1, r: -1, a: Math.sin(healP * Math.PI), fill: `rgba(82,232,152,${(Math.sin(healP * Math.PI) * 0.22).toFixed(2)})`, stroke: `rgba(182,255,212,${(Math.sin(healP * Math.PI) * 0.85).toFixed(2)})` }] : [];
+      drawBoard(glows);
+      queueCard3D({ gx: dx, gy: dy, gz: dz, art: '#4b3746', atk: '2', hp: dHp, flash: dFlash });
+      queueCard3D({ gx: ax, gy: ay, gz: az, yawZ: ayaw, art: '#5c2630', atk: '3', hp: aHp, hpCol: aHp === '5' ? '#2e9e64' : '#bf373f', flash: aFlash, flashCol: aFlashCol });
 
-      const hitDt = t - tHit;
-      // Target card reacts strictly in-place with rear-hinged tilt (zero horizontal shift)
-      let tPitch = 0, tZ = 0.14, tFlash = 0;
-      if (hitDt >= 0 && hitDt < 0.40) {
-        if (hitDt < 0.10) {
-          const u = easeOutCubic(hitDt / 0.10);
-          tPitch = -0.34 * u;
-          tZ = 0.14 + 0.05 * u;
-        } else {
-          const u = (hitDt - 0.10) / 0.30;
-          tPitch = -0.34 * (1 - easeInOutQuad(u));
-          tZ = 0.14 + 0.05 * (1 - u);
-        }
-        tFlash = hitDt < 0.16 ? (1 - hitDt / 0.16) * 0.82 : 0;
-      }
-
-      drawBoard([
-        { c:  1, r:  1, a: hitDt >= 0 && hitDt < 0.45 ? (1 - hitDt / 0.45) : 0, fill: 'rgba(255,76,102,0.22)', stroke: 'rgba(255,112,136,0.9)' },
-        { c: -1, r: -1, a: healDt >= 0 && healDt < 0.50 ? (1 - healDt / 0.50) : 0, fill: 'rgba(78,232,141,0.24)', stroke: 'rgba(130,255,180,0.95)' }
-      ]);
-
-      queueCard3D({ gx: tx, gy: ty, gz: tZ, pitchX: tPitch, art: '#364d63', atk: '3', hp: hitDt >= 0.02 ? '2' : '5', flash: tFlash, flashCol: '255,96,120' });
-      queueCard3D({ gx: ax, gy: ay, gz: az, pitchX: apitch, yawZ: ayaw, art: '#5a2838', atk: '3', hp: healDt >= 0.02 ? '6' : '3', hpCol: healDt >= 0.02 ? '#2da866' : '#bf373f', flash: healFlash, flashCol: '140,255,190' });
-
-      const p0 = { x: tx, y: ty, z: 0.32 };
-      const p3 = { x: sx, y: sy, z: 0.28 };
-      for (const w of wisps) {
-        const wt = t - (tHit + 0.08 + w.delay);
-        if (wt < 0 || wt > w.dur) continue;
-        const u = easeInOutQuad(wt / w.dur);
-        const p1 = { x: tx + w.arcX * 0.7, y: ty - 0.3, z: w.arcZ };
-        const p2 = { x: sx + w.arcX, y: sy + 0.3, z: w.arcZ * 0.9 };
-        for (let k = 0; k < 6; k++) {
-          const tu = Math.max(0, u - k * 0.045);
-          const pos = bezier3(p0, p1, p2, p3, tu);
-          const pp = project(pos.x, pos.y, pos.z);
-          const sz = Math.max(2, 6 - k * 0.7);
-          const col = k <= 1 ? '#ffe484' : (k <= 3 ? '#ff3864' : 'rgba(220,38,84,0.65)');
-          pushDraw(pp.vz - 1.2, () => pxRect(pp.x - sz * 0.5, pp.y - sz * 0.5, sz, sz, col));
-        }
-      }
-
-      if (healDt >= 0 && healDt < 0.46) {
-        const u = healDt / 0.46, a = 1 - u;
-        const r = 0.28 + easeOutCubic(u) * 0.75;
-        const wPts = Array.from({ length: 14 }, (_, i) => {
-          const ang = (i / 14) * Math.PI * 2;
-          return project(sx + Math.cos(ang) * r, sy + Math.sin(ang) * r, 0.05);
+      if (hitP >= 0 && hitP < 1) {
+        const p = project(pDef.x, pDef.y, 0.32);
+        pushDraw(p.vz - 1, () => {
+          const a = 1 - hitP, len = 14 + easeOutCubic(hitP) * 26;
+          ctx.strokeStyle = `rgba(255,92,114,${a.toFixed(2)})`; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(p.x - len, p.y - len * 0.5); ctx.lineTo(p.x + len, p.y + len * 0.5);
+          ctx.moveTo(p.x + len * 0.7, p.y - len * 0.7); ctx.lineTo(p.x - len * 0.7, p.y + len * 0.7); ctx.stroke();
         });
-        pushDraw(project(sx, sy, 0.05).vz + 2, () => drawPoly(wPts, null, `rgba(96,245,156,${(a * 0.94).toFixed(2)})`, 2.0));
       }
-
-      if (hitDt >= 0.02) queuePopup(tx, ty, 0.54, '-3', '#ff7088', clamp01((hitDt - 0.02) / 0.70));
-      if (healDt >= 0.02) queuePopup(sx, sy, 0.54, '+3', '#7dffae', clamp01((healDt - 0.02) / 0.76));
-      phaseTag.textContent = hitDt < 0 ? '突进命中' : (healDt < 0 ? '7 缕绯红-亮金生命弧流回溯!' : '翠金回复 +3 落定');
+      if (t >= 0.52 && t < 1.35) {
+        const p0 = { x: pDef.x, y: pDef.y, z: 0.36 }, p3 = { x: pAtt.x, y: pAtt.y, z: 0.28 };
+        for (const orb of lifeOrbs) {
+          const ot = (t - 0.52 - orb.delay) / 0.48;
+          if (ot <= 0 || ot >= 1) continue;
+          const p1 = { x: pDef.x + orb.arcX * 0.85, y: pDef.y + orb.arcY, z: orb.peakZ };
+          const p2 = { x: pAtt.x + orb.arcX * 0.45, y: pAtt.y - orb.arcY, z: orb.peakZ * 0.75 };
+          const head3 = cubicBez3(p0, p1, p2, p3, easeInOutQuad(ot));
+          const hs = project(head3.x, head3.y, head3.z);
+          pushDraw(hs.vz - 0.5, () => {
+            for (let k = 5; k >= 1; k--) {
+              const tu = clamp01(ot - k * 0.04), pt3 = cubicBez3(p0, p1, p2, p3, easeInOutQuad(tu)), sc = project(pt3.x, pt3.y, pt3.z);
+              const ta = (1 - k / 6) * 0.82;
+              pxRect(sc.x - 1.5, sc.y - 1.5, 3, 3, k <= 2 ? `rgba(255,198,92,${ta.toFixed(2)})` : `rgba(232,58,86,${ta.toFixed(2)})`);
+            }
+            pxRect(hs.x - orb.sz, hs.y - orb.sz, orb.sz * 2, orb.sz * 2, 'rgba(235,52,84,0.88)');
+            pxRect(hs.x - 1.5, hs.y - 1.5, 3, 3, '#fff6cc');
+          });
+        }
+      }
+      if (healP > 0 && healP < 1) {
+        const rWorld = 0.45 + easeOutCubic(healP) * 0.55, a = 1 - healP;
+        const ringPts = Array.from({ length: 12 }, (_, i) => { const a2 = (i / 12) * Math.PI * 2; return project(pAtt.x + Math.cos(a2) * rWorld, pAtt.y + Math.sin(a2) * rWorld, 0.06); });
+        pushDraw(project(pAtt.x, pAtt.y, 0.06).vz + 1, () => drawPoly(ringPts, `rgba(74,232,152,${(a * 0.16).toFixed(2)})`, `rgba(164,255,206,${a.toFixed(2)})`, 1.8));
+      }
+      queuePopup(pDef.x, pDef.y, 0.46, '-3', '#ff6b78', dmgPopP);
+      queuePopup(pAtt.x, pAtt.y, 0.48, '+3', '#6dffb3', healPopP);
       flushQueue();
       return TOTAL;
     }
-
-    // 2. Reborn Holographic Reconstruction
-    const shards = [
-      { ox: -0.20, oy: -0.24, vx: -1.1, vy: -1.2, vz: 2.2, rx: 3.4 },
-      { ox:  0.20, oy: -0.24, vx:  1.2, vy: -1.1, vz: 2.5, rx: -3.1 },
-      { ox: -0.22, oy:  0.02, vx: -1.3, vy:  0.1, vz: 2.0, rx: 4.0 },
-      { ox:  0.22, oy:  0.02, vx:  1.3, vy:  0.2, vz: 2.3, rx: -3.6 },
-      { ox: -0.18, oy:  0.26, vx: -1.0, vy:  1.2, vz: 2.1, rx: 3.2 },
-      { ox:  0.18, oy:  0.26, vx:  1.1, vy:  1.1, vz: 2.4, rx: -3.8 }
-    ];
 
     function renderReborn(t) {
-      const TOTAL = 1.84;
-      const gx = 0, gy = 0;
-      const tDie = 0.14, tMatrix = 0.52, tScan = 0.74, tDone = 1.32;
+      const TOTAL = 2.65;
+      const g = host.gravity;
+      let shake = (t >= 0.26 && t < 0.40) ? (1 - (t - 0.26) / 0.14) * 3.8 : 0;
+      cam.state.shakeX = shake * Math.sin(t * 150); cam.state.shakeY = shake * Math.cos(t * 170);
+      const matrixA = t < 0.72 ? 0 : (t < 1.78 ? Math.sin(clamp01((t - 0.72) / 1.06) * Math.PI) : 0);
+      drawBoard(matrixA > 0.01 ? [{ c: 0, r: 0, a: matrixA, fill: `rgba(68,220,238,${(matrixA * 0.20).toFixed(2)})`, stroke: `rgba(168,248,255,${(matrixA * 0.85).toFixed(2)})` }] : []);
 
-      const matA = t >= tMatrix && t < tDone + 0.16 ? Math.sin(clamp01((t - tMatrix) / (tDone + 0.16 - tMatrix)) * Math.PI) : 0;
-      drawBoard([{ c: 0, r: 0, a: matA, fill: `rgba(84,232,255,${(matA*0.24).toFixed(2)})`, stroke: `rgba(148,246,255,${(matA*0.92).toFixed(2)})` }]);
-
-      if (t < tDie) {
-        queueCard3D({ gx, gy, gz: 0.14, art: '#364d63', atk: '3', hp: '1' });
-      } else if (t < tScan) {
-        const dt = t - tDie;
-        const rev = t >= tMatrix;
-        const g = host.gravity * 0.72;
-        for (const s of shards) {
-          let effT = dt;
-          if (rev) {
-            const ru = clamp01((t - tMatrix) / (tScan - tMatrix));
-            effT = (tMatrix - tDie) * (1 - easeInCubic(ru));
+      if (t < 0.26) {
+        queueCard3D({ gx: 0, gy: 0, gz: 0.14, art: '#355068', atk: '4', hp: '1' }); phaseTag.textContent = '复生单位 · 1 HP';
+      } else if (t < 0.74) {
+        const dt = t - 0.26, u = clamp01(dt / 0.48);
+        phaseTag.textContent = `阵亡崩碎 (g=${g})`;
+        for (const sh of rebornShards) {
+          const p = project(sh.vx * dt * 0.75, sh.vy * dt * 0.75, Math.max(0.05, 0.20 + sh.vz0 * dt - 0.5 * g * dt * dt));
+          pushDraw(p.vz, () => {
+            ctx.save(); ctx.globalAlpha = clamp01(1 - u * 0.65);
+            const pw = sh.w * p.s * 0.55, ph = sh.h * p.s * 0.55;
+            pxRect(p.x - pw / 2, p.y - ph / 2, pw, ph, sh.c);
+            ctx.strokeStyle = '#f2da92'; ctx.lineWidth = 1.2;
+            ctx.strokeRect(Math.round(p.x - pw / 2), Math.round(p.y - ph / 2), Math.max(3, Math.round(pw)), Math.max(3, Math.round(ph)));
+            ctx.restore();
+          });
+        }
+      } else if (t < 1.76) {
+        const u = clamp01((t - 0.74) / 1.02), rot = u * 1.5, ringR = 0.68 * easeOutBack(clamp01(u * 2.2));
+        const ringPts = Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * Math.PI * 2 + rot; return project(Math.cos(a) * ringR, Math.sin(a) * ringR * 1.12, 0.04); });
+        const mAlpha = clamp01(Math.sin(u * Math.PI) * 1.35);
+        pushDraw(project(0, 0, 0.04).vz + 2, () => drawPoly(ringPts, `rgba(56,212,236,${(mAlpha * 0.15).toFixed(2)})`, `rgba(148,246,255,${(mAlpha * 0.92).toFixed(2)})`, 1.8));
+        if (u < 0.45) {
+          const cu = u / 0.45; phaseTag.textContent = '全息矩阵 · 残片收敛';
+          for (const sh of rebornShards) {
+            const k = 1 - easeInOutQuad(cu), p = project(sh.vx * 0.55 * k, sh.vy * 0.55 * k, 0.08 + Math.sin(cu * Math.PI) * 0.65);
+            pushDraw(p.vz, () => { pxRect(p.x - 3, p.y - 3, 6, 6, '#7bf2ff'); pxRect(p.x - 1.5, p.y - 1.5, 3, 3, '#fff'); });
           }
-          const px = gx + s.ox + s.vx * effT;
-          const py = gy + s.oy + s.vy * effT;
-          const pz = Math.max(0.05, 0.18 + s.vz * effT - 0.5 * g * effT * effT);
-          const ang = s.rx * effT;
-          const hw = 0.15, hh = 0.17;
-          const ca = Math.cos(ang), sa = Math.sin(ang);
-          const pts = [[-hw,-hh],[hw,-hh],[hw,hh],[-hw,hh]].map(([lx, ly]) =>
-            project(px + lx * ca - ly * sa, py + lx * sa + ly * ca, pz)
-          );
-          const depth = (pts[0].vz + pts[1].vz + pts[2].vz + pts[3].vz) * 0.25;
-          pushDraw(depth, () => drawPoly(pts, rev ? '#2f5d72' : '#3a546b', rev ? '#84ecff' : '#c79b44', 1.2));
+        }
+        if (u >= 0.22) {
+          const su = clamp01((u - 0.22) / 0.68);
+          phaseTag.textContent = su < 1 ? '自下而上全息重构' : '重塑凝实 · 1 HP';
+          const glitchX = su < 0.85 ? Math.sin(t * 90) * 0.03 * (1 - su) : 0;
+          if (su < 0.90) queueCard3D({ gx: glitchX + 0.05, gy: 0, gz: 0.22 - su * 0.08, art: '#235a70', frameCol: '#48c8de', rimCol: '#c6fbff', atk: '4', hp: '1', clipFrac: su, holoScan: 1 - su * 0.4, alpha: 0.42 });
+          queueCard3D({ gx: glitchX, gy: 0, gz: 0.22 - su * 0.08, art: '#355068', atk: '4', hp: '1', clipFrac: su, holoScan: 1 - su * 0.85, flash: su > 0.92 ? (1 - (su - 0.92) / 0.08) * 0.9 : 0, flashCol: '185,252,255' });
         }
       } else {
-        const su = clamp01((t - tScan) / (tDone - tScan));
-        const flash = su > 0.92 ? (1 - (su - 0.92) / 0.08) * 0.75 : 0;
-        queueCard3D({ gx, gy, gz: 0.14, art: '#364d63', atk: '3', hp: '1', flash, flashCol: '180,250,255', clipBottom: 0, clipTop: su, holoScan: su });
+        const settleU = clamp01((t - 1.76) / 0.28);
+        queueCard3D({ gx: 0, gy: 0, gz: 0.14 + Math.sin(settleU * Math.PI) * 0.07, art: '#355068', atk: '4', hp: '1', flash: Math.max(0, 1 - settleU * 2.2) * 0.45, flashCol: '200,255,255' });
+        phaseTag.textContent = '复生完成（无复生词条）';
       }
-
-      if (matA > 0.02) {
-        const oct = Array.from({ length: 8 }, (_, i) => {
-          const a = t * 1.6 + (i / 8) * Math.PI * 2;
-          return project(gx + Math.cos(a) * 0.62, gy + Math.sin(a) * 0.62, 0.05);
-        });
-        pushDraw(project(gx, gy, 0.05).vz + 1, () => drawPoly(oct, null, `rgba(116,240,255,${(matA * 0.92).toFixed(2)})`, 1.8));
-      }
-
-      if (t >= tScan + 0.10) queuePopup(gx, gy, 0.60, '复生 1 HP', '#84ecff', clamp01((t - tScan - 0.10) / 0.85));
-      phaseTag.textContent = t < tMatrix ? '阵亡 6 片崩碎' : (t < tScan ? '青金八角矩阵残片倒流收敛' : (t < tDone ? '自下而上全息晶化重构!' : '1 血满框重生落定'));
       flushQueue();
       return TOTAL;
     }
 
-    // 3. Poison / Lethal Instant Kill (strictly in-place)
     function renderPoison(t) {
-      const TOTAL = 1.62;
-      const gx = 0, gy = 0;
-      const tHit = 0.16, tVein = 0.56;
-      const veinU = t >= tHit ? clamp01((t - tHit) / (tVein - tHit)) : 0;
-      const rotU = t >= tVein ? clamp01((t - tVein) / 0.56) : 0;
+      const TOTAL = 2.35;
+      const pAtt = { x: -1.24, y: -0.69 }, pDef = { x: 1.24, y: 0.69 };
+      const ang = Math.atan2(pDef.y - pAtt.y, pDef.x - pAtt.x) - Math.PI / 2;
+      let ax = pAtt.x, ay = pAtt.y, az = 0.14, ayaw = 0;
+      let dFlash = 0, dTint = null, dHp = '8', dAlpha = 1, dVis = true;
+      let shake = 0, slashP = -1, veinP = -1, corrodeP = -1, popP = -1;
 
-      const glowA = t >= tHit && t < 1.15 ? Math.sin(clamp01((t - tHit) / 1.0) * Math.PI) : 0;
-      drawBoard([{ c: 0, r: 0, a: glowA, fill: `rgba(96,238,68,${(glowA*0.24).toFixed(2)})`, stroke: `rgba(148,255,112,${(glowA*0.92).toFixed(2)})` }]);
-
-      if (rotU < 1) {
-        const flash = t >= tHit && t < tHit + 0.16 ? (1 - (t - tHit) / 0.16) * 0.8 : 0;
-        queueCard3D({
-          gx, gy, gz: 0.14,
-          art: rotU > 0 ? '#2e4532' : '#364d63',
-          atk: '5', hp: t >= tHit + 0.02 ? '0' : '8',
-          flash, flashCol: '130,255,96', poisonVeins: veinU,
-          clipBottom: rotU, clipTop: 1
-        });
+      if (t < 0.22) { const u = easeOutCubic(t / 0.22); az = 0.14 + 0.60 * u; ayaw = ang * u; phaseTag.textContent = '剧毒突刺'; }
+      else if (t < 0.34) { const u = easeInOutQuad((t - 0.22) / 0.12); ax = pAtt.x + (pDef.x - pAtt.x - 0.45) * u; ay = pAtt.y + (pDef.y - pAtt.y - 0.26) * u; az = 0.74 - 0.44 * u; ayaw = ang; }
+      else if (t < 0.41) { ax = pDef.x - 0.45; ay = pDef.y - 0.26; az = 0.30; ayaw = ang; dFlash = 0.9; dHp = '7'; shake = 2.6; slashP = (t - 0.34) / 0.26; phaseTag.textContent = '命中 · 1 伤挂毒'; }
+      else {
+        const rt = t - 0.41, retU = clamp01(rt / 0.26);
+        ax = (pDef.x - 0.45) * (1 - easeOutCubic(retU)) + pAtt.x * easeOutCubic(retU);
+        ay = (pDef.y - 0.26) * (1 - easeOutCubic(retU)) + pAtt.y * easeOutCubic(retU);
+        az = 0.30 * (1 - easeOutCubic(retU)) + 0.14 * easeOutCubic(retU);
+        ayaw = ang * (1 - easeOutCubic(retU)); slashP = clamp01((t - 0.34) / 0.30); popP = clamp01(rt / 0.65);
+        if (rt < 0.48) { veinP = clamp01(rt / 0.44); dHp = '7'; dTint = `rgba(54,212,92,${(veinP * 0.36).toFixed(2)})`; phaseTag.textContent = '毒脉蔓延 · 触毒即死'; }
+        else { corrodeP = clamp01((rt - 0.48) / 0.62); veinP = 1; dHp = '0'; dTint = `rgba(74,224,102,${(0.45 * (1 - corrodeP)).toFixed(2)})`; dAlpha = clamp01(1 - corrodeP * 1.25); if (corrodeP > 0.85) dVis = false; if (corrodeP < 0.20) shake = (1 - corrodeP / 0.20) * 3.0; phaseTag.textContent = corrodeP < 1 ? '剧毒蚀解 · 即死' : '已毒灭'; }
       }
 
-      if (t >= tHit) {
-        const pDt = t - tHit;
-        for (let i = 0; i < 12; i++) {
-          const bu = ((pDt * 1.4 + i * 0.08) % 1);
-          if (pDt > 0.95) continue;
-          const ang = (i / 12) * Math.PI * 2;
-          const bx = gx + Math.cos(ang) * (0.18 + (i % 3) * 0.12);
-          const by = gy + Math.sin(ang) * (0.18 + (i % 3) * 0.12);
-          const bz = 0.18 + bu * 0.85;
-          const bp = project(bx, by, bz);
-          const sz = (1 - bu) * 5 + 2;
-          pushDraw(bp.vz - 1, () => pxRect(bp.x - sz * 0.5, bp.y - sz * 0.5, sz, sz, `rgba(124,255,84,${((1 - bu) * 0.88).toFixed(2)})`));
-        }
-        queuePopup(gx, gy, 0.58, '-1 剧毒即死', '#8cff66', clamp01((t - tHit) / 0.82));
+      cam.state.shakeX = shake * Math.sin(t * 145); cam.state.shakeY = shake * Math.cos(t * 170);
+      drawBoard(veinP > 0 && corrodeP < 1 ? [{ c: 1, r: 1, a: 0.75, fill: `rgba(48,206,86,${(0.18 * (1 - Math.max(0, corrodeP))).toFixed(2)})`, stroke: `rgba(132,255,148,${(0.8 * (1 - Math.max(0, corrodeP))).toFixed(2)})` }] : []);
+      if (dVis) queueCard3D({ gx: pDef.x, gy: pDef.y, gz: 0.14, art: '#3b4a5c', atk: '5', hp: dHp, flash: dFlash, flashCol: '154,255,142', tintCol: dTint, alpha: dAlpha });
+      queueCard3D({ gx: ax, gy: ay, gz: az, yawZ: ayaw, art: '#254c3b', atk: '1', hp: '2' });
+
+      if (slashP >= 0 && slashP < 1) {
+        const p = project(pDef.x, pDef.y, 0.30);
+        pushDraw(p.vz - 1, () => { const a = 1 - slashP, len = 14 + easeOutCubic(slashP) * 26; ctx.strokeStyle = `rgba(128,255,118,${a.toFixed(2)})`; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(p.x - len, p.y - len * 0.45); ctx.lineTo(p.x + len, p.y + len * 0.45); ctx.stroke(); });
       }
-
-      phaseTag.textContent = t < tVein ? '1 伤毒斩 → 酸绿毒脉蔓延' : (rotU < 1 ? '灰绿像素晶蚀瓦解!' : '剧毒即死结算完成');
-      flushQueue();
-      return TOTAL;
-    }
-
-    // 4. Silence / Seal Decree (strictly in-place)
-    function renderSilence(t) {
-      const TOTAL = 1.56;
-      const gx = 0, gy = 0;
-      const tSeal = 0.28;
-      const sealed = t >= tSeal;
-
-      const glowA = t >= tSeal && t < 0.92 ? (1 - (t - tSeal) / 0.64) : 0;
-      drawBoard([{ c: 0, r: 0, a: glowA, fill: `rgba(110,196,242,${(glowA*0.20).toFixed(2)})`, stroke: `rgba(176,228,255,${(glowA*0.85).toFixed(2)})` }]);
-
-      const flash = t >= tSeal && t < tSeal + 0.18 ? (1 - (t - tSeal) / 0.18) * 0.72 : 0;
-      queueCard3D({
-        gx, gy, gz: 0.14,
-        art: sealed ? '#3a424a' : '#334d63',
-        atk: sealed ? '3' : '6', hp: sealed ? '4' : '7',
-        atkCol: sealed ? '#cf7e22' : '#38b56b', hpCol: sealed ? '#bf373f' : '#38b56b',
-        flash, flashCol: '210,240,255', silenced: sealed, hasShield: !sealed
-      });
-
-      if (t < tSeal + 0.34) {
-        const dropU = clamp01(t / tSeal);
-        const fadeA = t <= tSeal ? 1 : (1 - (t - tSeal) / 0.34);
-        const zOff = (1 - easeInCubic(dropU)) * 1.45 + 0.24;
-        const bars = [
-          [[-0.48, -0.34], [0.48, 0.34]],
-          [[-0.48,  0.34], [0.48, -0.34]],
-          [[-0.50,  0.00], [0.50, 0.00]]
-        ];
-        pushDraw(project(gx, gy, zOff).vz - 2, () => {
-          for (const [a, b] of bars) {
-            const p0 = project(gx + a[0], gy + a[1], zOff);
-            const p1 = project(gx + b[0], gy + b[1], zOff);
-            ctx.strokeStyle = `rgba(120,220,255,${(fadeA * 0.92).toFixed(2)})`; ctx.lineWidth = 4;
-            ctx.beginPath(); ctx.moveTo(p0.x, p0.y); ctx.lineTo(p1.x, p1.y); ctx.stroke();
-            ctx.strokeStyle = `rgba(255,232,158,${(fadeA * 0.90).toFixed(2)})`; ctx.lineWidth = 1.5;
+      if (veinP > 0 && dAlpha > 0.05) {
+        const lines = [[[-0.36,-0.32],[-0.08,-0.06],[0.14,0.10],[0.34,0.38]],[[0.32,-0.36],[0.04,-0.10],[-0.22,0.16],[-0.36,0.40]],[[0,-0.46],[0.08,-0.02],[-0.06,0.24],[0.04,0.46]]];
+        pushDraw(project(pDef.x, pDef.y, 0.23).vz - 0.3, () => {
+          ctx.save(); ctx.globalAlpha = clamp01(dAlpha); ctx.strokeStyle = '#9eff82'; ctx.lineWidth = 2.2;
+          for (const poly of lines) {
+            ctx.beginPath(); const segs = poly.length - 1, total = veinP * segs;
+            for (let i = 0; i < segs; i++) {
+              const loc = clamp01(total - i); if (loc <= 0) break;
+              const a0 = project(pDef.x + poly[i][0], pDef.y + poly[i][1], 0.22);
+              const a1 = project(pDef.x + poly[i][0] + (poly[i + 1][0] - poly[i][0]) * loc, pDef.y + poly[i][1] + (poly[i + 1][1] - poly[i][1]) * loc, 0.22);
+              if (i === 0) ctx.moveTo(a0.x, a0.y); ctx.lineTo(a1.x, a1.y);
+            }
             ctx.stroke();
           }
+          ctx.restore();
         });
       }
-
-      if (sealed && t < tSeal + 0.38) {
-        const su = (t - tSeal) / 0.38, sa = 1 - su;
-        for (let i = 0; i < 14; i++) {
-          const ang = (i / 14) * Math.PI * 2;
-          const dist = 0.36 + easeOutCubic(su) * 0.65;
-          const sp = project(gx + Math.cos(ang) * dist, gy + Math.sin(ang) * dist, 0.28 + su * 0.25);
-          pushDraw(sp.vz - 1, () => pxRect(sp.x, sp.y, 3, 3, `rgba(216,226,236,${sa.toFixed(2)})`));
+      if (corrodeP >= 0 && corrodeP < 1) {
+        for (const b of poisonBubbles) {
+          const u = clamp01((corrodeP - b.delay * 0.5) / 0.82); if (u <= 0 || u >= 1) continue;
+          const p = project(pDef.x + Math.cos(b.a) * (b.r0 + u * 0.58 * b.spd), pDef.y + Math.sin(b.a) * (b.r0 + u * 0.58 * b.spd), 0.18 + u * 1.25 * b.vz);
+          pushDraw(p.vz - 0.5, () => pxRect(p.x - b.sz / 2, p.y - b.sz / 2, b.sz, b.sz, b.sz === 4 ? `rgba(116,238,114,${(1 - u).toFixed(2)})` : `rgba(82,118,86,${(1 - u).toFixed(2)})`));
         }
       }
+      queuePopup(pDef.x, pDef.y, 0.52, '-1 ☠', '#9eff82', popP);
+      flushQueue();
+      return TOTAL;
+    }
 
-      if (sealed) queuePopup(gx, gy, 0.58, '沉默 · 效果剥离', '#cde4f7', clamp01((t - tSeal) / 0.85));
-      phaseTag.textContent = !sealed ? '三道棱镜封条压落' : '圣盾与增益断电剥离恢复白板';
+    function renderSilence(t) {
+      const TOTAL = 2.35, hitT = 0.36, isSil = t >= hitT;
+      let shake = (t >= hitT && t < hitT + 0.16) ? (1 - (t - hitT) / 0.16) * 2.8 : 0;
+      cam.state.shakeX = shake * Math.sin(t * 140); cam.state.shakeY = shake * Math.cos(t * 165);
+      const preGlow = isSil ? 0 : (0.55 + Math.sin(t * 5) * 0.15);
+      drawBoard(preGlow > 0 ? [{ c: 0, r: 0, a: preGlow, fill: `rgba(246,206,98,${(preGlow * 0.16).toFixed(2)})`, stroke: `rgba(255,232,148,${(preGlow * 0.72).toFixed(2)})` }] : []);
+      const slamZ = (t >= hitT && t < hitT + 0.18) ? 0.14 - Math.sin(((t - hitT) / 0.18) * Math.PI) * 0.045 : 0.14;
+      queueCard3D({
+        gx: 0, gy: 0, gz: slamZ, art: '#334d63', atk: isSil ? '3' : '5', hp: isSil ? '4' : '6',
+        atkCol: isSil ? '#cf7e22' : '#32a866', hpCol: isSil ? '#bf373f' : '#32a866',
+        desat: isSil && t < hitT + 0.85 ? 0.8 : 0, flash: (t >= hitT && t < hitT + 0.18) ? (1 - (t - hitT) / 0.18) * 0.72 : 0, flashCol: '190,218,248'
+      });
+
+      if (!isSil) {
+        const hover = 0.40 + Math.sin(t * 3.5) * 0.03, hw = 0.52, hh = 0.62;
+        const pts = [[-hw*0.65,-hh],[hw*0.65,-hh],[hw,-hh*0.65],[hw,hh*0.65],[hw*0.65,hh],[-hw*0.65,hh],[-hw,hh*0.65],[-hw,-hh*0.65]].map(([x, y]) => project(x, y, hover));
+        pushDraw(project(0, 0, hover).vz - 0.2, () => drawPoly(pts, 'rgba(255,224,120,0.22)', 'rgba(255,246,198,0.9)', 1.5));
+        phaseTag.textContent = '增益 / 圣盾激活态';
+      }
+      if (t >= 0.08 && t < 0.88) {
+        const dropU = clamp01((t - 0.08) / 0.28), fadeU = t < hitT ? 1 : clamp01(1 - (t - hitT) / 0.50);
+        const bandZ = 1.65 * (1 - easeOutCubic(dropU)) + 0.28 * easeOutCubic(dropU);
+        for (let i = 0; i < 3; i++) {
+          const a = [-0.52, 0.52, 0.0][i], ca = Math.cos(a), sa = Math.sin(a), len = 0.72, w = 0.085;
+          const pts = [[-len,-w],[len,-w],[len,w],[-len,w]].map(([lx, ly]) => project(lx * ca - ly * sa, lx * sa + ly * ca, bandZ + i * 0.03));
+          pushDraw(project(0, 0, bandZ + i * 0.03).vz - 0.5, () => drawPoly(pts, `rgba(116,168,224,${(fadeU * 0.52).toFixed(2)})`, `rgba(218,236,255,${(fadeU * 0.94).toFixed(2)})`, 1.4));
+        }
+        phaseTag.textContent = t < hitT ? '封言棱镜压落' : '断电剥离词条';
+      }
+      if (isSil && t < hitT + 0.72) {
+        const su = clamp01((t - hitT) / 0.72), rWorld = 0.45 + easeOutCubic(su) * 0.85;
+        const rPts = Array.from({ length: 12 }, (_, i) => { const a = (i / 12) * Math.PI * 2; return project(Math.cos(a) * rWorld, Math.sin(a) * rWorld, 0.20); });
+        pushDraw(project(0, 0, 0.20).vz - 0.4, () => drawPoly(rPts, null, `rgba(180,198,218,${((1 - su) * 0.88).toFixed(2)})`, 1.8));
+        for (const d of staticDust) {
+          const dp = project(Math.cos(d.a) * d.r0 + d.vx * su * 0.95, Math.sin(d.a) * d.r0 + d.vy * su * 0.95, 0.36 + d.vz * su * 0.8);
+          pushDraw(dp.vz - 0.6, () => pxRect(dp.x, dp.y, d.sz, d.sz, `rgba(196,206,216,${(1 - su).toFixed(2)})`));
+        }
+        const cp = project(0, 0, 0.30), ga = su < 0.65 ? 0.94 : (1 - (su - 0.65) / 0.35) * 0.94;
+        pushDraw(cp.vz - 1.5, () => {
+          ctx.save(); ctx.globalAlpha = clamp01(ga); ctx.strokeStyle = '#dceaff'; ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.arc(Math.round(cp.x), Math.round(cp.y), 16, 0, Math.PI * 2);
+          ctx.moveTo(Math.round(cp.x - 11), Math.round(cp.y - 11)); ctx.lineTo(Math.round(cp.x + 11), Math.round(cp.y + 11)); ctx.stroke(); ctx.restore();
+        });
+      } else if (t >= hitT + 0.72) phaseTag.textContent = '已沉默（恢复基础 3/4）';
       flushQueue();
       return TOTAL;
     }
@@ -512,10 +530,10 @@
       document.querySelectorAll('.mode-btn').forEach(b => b.classList.toggle('active', b.dataset.mode === mode));
       document.getElementById('btn-loop').classList.toggle('on', host.autoLoop);
       const notes = {
-        lifesteal: '吸血回流：命中后 7 缕绯红-亮金 3D 弧流飞回施法者 → 原地翠金回复环 +3（无水平/跳跃位移）',
-        reborn:    '复生全息重构：6 片重力崩碎 → 八角青金矩阵 → 残片倒流并自下而上全息扫描重构为 1 血满框牌',
-        poison:    '剧毒即死：1 伤毒斩溅射 → 三道酸绿锯齿毒脉爬满牌面 → 灰绿像素晶蚀瓦解',
-        silence:   '沉默 / 封言令：三道交错棱镜封条压落 → 圣盾与增益断电剥离并恢复原始白板数值'
+        lifesteal: '吸血回流：命中后 7 缕绯红-亮金 3D 弧流飞回施法者 → 翠金回复环与 +3 跳字',
+        reborn: '复生全息重构：6 片重力崩碎 → 八角青金矩阵 → 自下而上全息扫描重塑 1 血实体牌',
+        poison: '剧毒即死：1 伤毒斩溅射 → 三道酸绿毒脉爬满牌面 → 灰绿像素晶蚀瓦解',
+        silence: '沉默 / 封言令：三道交错青蓝棱镜压落 → 浮空圣盾与增益断电剥离恢复白板'
       };
       hudTag.textContent = notes[mode] || notes.lifesteal;
     }
@@ -526,13 +544,13 @@
       simTime += dt * host.timeScale;
       cam.update();
       ctx.clearRect(0, 0, W, H);
-      let total = 1.6;
-      if (mode === 'reborn') total = renderReborn(simTime);
+      let total = 2.35;
+      if (mode === 'lifesteal') total = renderLifesteal(simTime);
+      else if (mode === 'reborn') total = renderReborn(simTime);
       else if (mode === 'poison') total = renderPoison(simTime);
-      else if (mode === 'silence') total = renderSilence(simTime);
-      else total = renderLifesteal(simTime);
+      else total = renderSilence(simTime);
       if (host.autoLoop && simTime > total) simTime = 0;
-      camTag.textContent = cam.hudText ? cam.hudText(host.timeScale, host.gravity) : `t=${simTime.toFixed(2)}s · g=${host.gravity}`;
+      camTag.textContent = cam.hudText(host.timeScale, host.gravity);
       requestAnimationFrame(render);
     }
 
